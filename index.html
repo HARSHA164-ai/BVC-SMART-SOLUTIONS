@@ -4,66 +4,123 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#142B4D">
-  <title>BVC Smart Solution</title>
+  <meta name="description" content="BVC Smart Solution simplifies laboratory attendance, PC allocation and student performance tracking.">
+  <title>BVC Smart Solution | Smarter Lab Management</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/public.css">
 </head>
-<body class="auth-page">
-  <div id="initialLoader" class="initial-loader">
-    <div class="brand-loader">
-      <div class="loader-logo"><i data-lucide="graduation-cap"></i></div>
-      <h1>BVC SMART SOLUTION</h1>
-      <div class="loading-ring"></div>
-      <p id="loadingText" role="status">Initializing secure workspace...</p>
-      <p id="initializationError" class="d-none" role="alert"></p>
-      <button id="retryInitialization" class="btn btn-primary d-none" type="button" onclick="location.reload()">Try again</button>
-    </div>
+<body class="public-page">
+  <div class="public-loader" id="publicLoader" role="status" aria-label="Loading BVC Smart Solution">
+    <span class="public-brand-mark"><i data-lucide="graduation-cap"></i></span>
+    <strong>BVC SMART SOLUTION</strong>
+    <span class="public-loader-ring"></span>
+    <span>Preparing your workspace...</span>
   </div>
-  <main class="login-shell">
-    <section class="login-brand">
-      <div class="brand-mark"><i data-lucide="flask-conical"></i></div>
-      <div>
-        <h1>BVC SMART<br>SOLUTION</h1>
-        <p>Smart Lab Attendance &amp; Marks Tracker</p>
+  <header class="public-header">
+    <nav class="public-nav" aria-label="Main navigation">
+      <a class="public-brand" href="index.html" aria-label="BVC Smart Solution home">
+        <span class="public-brand-mark"><i data-lucide="graduation-cap"></i></span>
+        <span>BVC <strong>SMART SOLUTION</strong></span>
+      </a>
+      <button class="public-menu-toggle" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="publicNavLinks">
+        <i data-lucide="menu"></i>
+      </button>
+      <div class="public-nav-links" id="publicNavLinks">
+        <a class="active" aria-current="page" href="index.html">Home</a>
+        <a href="about.html">About</a>
+        <a href="how-to-use.html">How to Use</a>
+        <div class="public-nav-actions">
+          <a class="nav-register" href="register.html">Register</a>
+          <a class="button button-primary nav-login" href="login.html">Login <i data-lucide="arrow-up-right"></i></a>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <section class="home-hero">
+      <div class="public-container hero-layout">
+        <div class="hero-copy">
+          <span class="section-kicker"><i data-lucide="sparkles"></i> LAB MANAGEMENT, MADE CLEAR</span>
+          <h1>Smart Labs.<br>Smarter Learning.<br><span>Better Performance.</span></h1>
+          <p>An integrated Smart Laboratory Management System designed to simplify lab attendance, computer allocation and student performance tracking.</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="register.html">Get Started <i data-lucide="arrow-right"></i></a>
+            <a class="button button-outline" href="#features">Explore Features</a>
+          </div>
+          <div class="hero-login-note">Already have an account? <a href="login.html">Sign in</a></div>
+          <div class="hero-proof"><span class="proof-icon"><i data-lucide="shield-check"></i></span><span><strong>Role-based access</strong><small>Designed for students, faculty and administrators</small></span></div>
+        </div>
+        <div class="hero-visual" aria-label="Illustration of the lab management dashboard">
+          <div class="visual-orbit orbit-one"></div><div class="visual-orbit orbit-two"></div>
+          <div class="dashboard-preview">
+            <div class="preview-top"><div class="preview-brand"><span class="preview-mark"><i data-lucide="flask-conical"></i></span><span><strong>Lab workspace</strong><small>Today at a glance</small></span></div><span class="preview-dots">•••</span></div>
+            <div class="preview-welcome"><span>Good morning</span><strong>Your lab, in sync.</strong></div>
+            <div class="preview-metrics">
+              <div><span class="metric-icon blue"><i data-lucide="users"></i></span><small>Attendance</small><strong>Tracked</strong></div>
+              <div><span class="metric-icon cyan"><i data-lucide="monitor"></i></span><small>PC allocation</small><strong>Organized</strong></div>
+            </div>
+            <div class="preview-session"><div class="session-heading"><strong>Session check-in</strong><span class="live-pill"><i></i> Ready</span></div><div class="qr-decoration" aria-hidden="true"><i data-lucide="scan-qr-code"></i></div><span class="session-caption">Quick, secure attendance</span></div>
+            <div class="preview-bottom"><span><i data-lucide="chart-no-axes-column-increasing"></i> Progress overview</span><div class="mini-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+          </div>
+          <div class="floating-note note-attendance"><span><i data-lucide="scan-line"></i></span><div><strong>QR check-in</strong><small>Session-based</small></div></div>
+          <div class="floating-note note-marks"><span><i data-lucide="badge-check"></i></span><div><strong>Marks tracker</strong><small>One clear view</small></div></div>
+        </div>
+      </div>
+      <div class="hero-wash"></div>
+    </section>
+
+    <section class="public-section intro-section">
+      <div class="public-container intro-layout">
+        <div><span class="section-kicker">BUILT FOR BVC</span><h2>A better-connected<br><span>laboratory experience.</span></h2></div>
+        <div class="intro-copy">
+          <p>BVC Smart Solution is a digital tool for organizing day-to-day laboratory workflows—from attendance and workstation allocation to marks and reports.</p>
+          <p class="college-placeholder"><i data-lucide="info"></i> <span><strong>About BVC College</strong> Official college introduction and institution details are intentionally left for the project owner to add and verify.</span></p>
+          <a class="text-link" href="about.html">Learn about the project <i data-lucide="arrow-up-right"></i></a>
+        </div>
       </div>
     </section>
+
+    <section class="public-section features-section" id="features">
+      <div class="public-container">
+        <div class="section-heading"><span class="section-kicker">ONE CONNECTED WORKFLOW</span><h2>Everything your lab day needs.</h2><p>Purpose-built tools make everyday lab administration easier to follow.</p></div>
+        <div class="feature-grid">
+          <article class="feature-card"><span class="feature-icon"><i data-lucide="scan-qr-code"></i></span><h3>Smart QR attendance</h3><p>Session-linked QR check-in helps record attendance with less manual effort.</p></article>
+          <article class="feature-card"><span class="feature-icon feature-cyan"><i data-lucide="clipboard-check"></i></span><h3>Manual attendance</h3><p>Faculty can record attendance when a student needs an alternative check-in.</p></article>
+          <article class="feature-card"><span class="feature-icon feature-violet"><i data-lucide="file-check-2"></i></span><h3>Audited corrections</h3><p>Authorized attendance changes can include a reason for a clear record.</p></article>
+          <article class="feature-card"><span class="feature-icon feature-amber"><i data-lucide="monitor-check"></i></span><h3>Smart PC allocation</h3><p>Keep track of workstation assignments for each lab session.</p></article>
+          <article class="feature-card"><span class="feature-icon feature-rose"><i data-lucide="badge-check"></i></span><h3>Observation marks</h3><p>Record practical assessment components in one consistent tracker.</p></article>
+          <article class="feature-card"><span class="feature-icon feature-green"><i data-lucide="chart-no-axes-combined"></i></span><h3>Analytics &amp; CSV reports</h3><p>Review academic records and export attendance or marks when needed.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="public-section benefit-section">
+      <div class="public-container benefit-layout">
+        <div class="benefit-art"><div class="benefit-window"><div class="benefit-window-top"><span></span><span></span><span></span><strong>Lab overview</strong></div><div class="benefit-window-content"><div class="benefit-line long"></div><div class="benefit-line short"></div><div class="benefit-chart"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="benefit-list"><span><i data-lucide="circle-check"></i> Attendance record</span><span><i data-lucide="circle-check"></i> Workstation plan</span><span><i data-lucide="circle-check"></i> Marks overview</span></div></div></div><span class="benefit-orb"></span></div>
+        <div class="benefit-copy"><span class="section-kicker">LESS ADMIN. MORE CLARITY.</span><h2>Spend less time chasing records.</h2><p>Bring routine lab records into a consistent digital workflow, so faculty can focus on sessions and students can see their own progress.</p>
+          <ul class="check-list"><li><i data-lucide="check"></i> Reduce repeated manual record keeping</li><li><i data-lucide="check"></i> Make lab session administration easier to follow</li><li><i data-lucide="check"></i> Give students visibility into their own records</li></ul>
+          <a class="text-link" href="how-to-use.html">See how it works <i data-lucide="arrow-up-right"></i></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="public-cta">
+      <div class="public-container cta-content"><span class="cta-icon"><i data-lucide="flask-conical"></i></span><div><span class="section-kicker">YOUR NEXT LAB SESSION STARTS HERE</span><h2>Ready to experience smarter lab management?</h2><p>Register for a student account or sign in to your existing workspace.</p></div><div class="cta-actions"><a class="button button-white" href="register.html">Register as Student <i data-lucide="arrow-right"></i></a><a class="button button-ghost" href="login.html">Sign In</a></div></div>
+    </section>
   </main>
+
+  <footer class="public-footer">
+    <div class="public-container footer-main"><div class="footer-brand"><a class="public-brand" href="index.html"><span class="public-brand-mark"><i data-lucide="graduation-cap"></i></span><span>BVC <strong>SMART SOLUTION</strong></span></a><p>Smart Lab Attendance &amp; Marks Tracker.</p></div>
+      <div class="footer-links"><div><strong>Explore</strong><a href="index.html">Home</a><a href="about.html">About</a><a href="how-to-use.html">How to Use</a></div><div><strong>Get started</strong><a href="login.html">Login</a><a href="register.html">Register</a></div></div></div>
+    <div class="public-container footer-bottom"><span>© <span data-current-year>2026</span> BVC SMART SOLUTION</span><span>College attribution: BVC College</span></div>
+  </footer>
   <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
-  <script>
-    window.showInitializationError = function (message) {
-      document.querySelector(".loading-ring").classList.add("d-none");
-      document.getElementById("loadingText").classList.add("d-none");
-      const error = document.getElementById("initializationError");
-      error.textContent = message || "Firebase could not be initialized. Check js/firebase-config.js and your network connection, then try again.";
-      error.classList.remove("d-none");
-      document.getElementById("retryInitialization").classList.remove("d-none");
-    };
-    window.addEventListener("error", function (event) {
-      if (event.target && event.target.tagName === "SCRIPT" && event.target.type === "module") {
-        window.showInitializationError();
-      }
-    }, true);
-    window.addEventListener("unhandledrejection", function () {
-      window.showInitializationError();
-    });
-    window.__bvcInitializationTimeout = setTimeout(function () {
-      window.showInitializationError("Firebase initialization is taking too long. Check your network connection and Firebase settings, then try again.");
-    }, 12000);
-  </script>
-  <script type="module">
-    import { getSessionRedirect } from "./js/auth.js";
-    if (window.lucide) lucide.createIcons();
-    try {
-      const redirected = await getSessionRedirect();
-      clearTimeout(window.__bvcInitializationTimeout);
-      if (!redirected) window.location.replace("login.html");
-    } catch (error) {
-      window.showInitializationError(error.message);
-    }
-  </script>
+  <script type="module" src="js/public.js"></script>
 </body>
 </html>

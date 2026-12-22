@@ -14,6 +14,24 @@ Spark-plan Smart Lab Attendance & Marks Tracker built with HTML5, CSS3, Bootstra
 - CSV exports for attendance and marks
 - Responsive navigation and mobile-ready UI
 
+## Public website
+
+The public landing page is `/` (also available as `index.html`). The public routes are `/about`, `/how-to-use`, `/register`, and `/login`. Vercel's `cleanUrls` setting serves these `.html` pages without extensions. Existing protected routes (`/admin`, `/faculty`, `/student`, and `/checkin`) are unchanged.
+
+The college introduction is an explicitly marked placeholder: add only institution information verified and approved by BVC College before publishing.
+
+## Student registration
+
+Student registration is available at `/register`. It creates a Firebase Authentication account and, in one Firestore batch, creates `users/{uid}`, `students/{uid}`, and `student_registration_ids/{STUDENT_ID}` records. Public registration always writes `role: "student"`; the role is not selectable. Firestore rules require the matching student and user records to be created together by the authenticated owner, and registration ID claims cannot be updated by users. Passwords are handled only by Firebase Authentication.
+
+Deploy the Firestore rules before enabling public registration:
+
+```bash
+firebase deploy --only firestore:rules
+```
+
+Before opening registration, reserve each existing student's ID in `student_registration_ids/{STUDENT_ID}` (uppercase letters, digits and hyphens) with the matching `uid`, `studentId`, and a creation timestamp. This prevents a public registration from reusing an ID in existing records that were created before the reservation collection was introduced. These reservation records are private to administrators. The registration form asks students for the exact batch ID supplied by the institution.
+
 ## 1. Firebase setup
 
 1. Create a Firebase project.
@@ -30,16 +48,16 @@ Spark-plan Smart Lab Attendance & Marks Tracker built with HTML5, CSS3, Bootstra
 npm install -g firebase-tools
 firebase login
 firebase use --add
-firebase deploy --only firestore:rules,firestore:indexes,functions
+firebase deploy --only firestore:rules,firestore:indexes
 ```
 
 ## 3. Initial role provisioning
 
-Roles must not be selected during public signup. Create users in Firebase Authentication, then create the matching profile:
+Admin and faculty accounts must be provisioned by an administrator. Create users in Firebase Authentication, then create the matching profile:
 
 - `users/{uid}`: `{ role: "admin", active: true, displayName, email }`
 - Admin accounts must be provisioned manually or through a future trusted admin workflow.
-- `students/{uid}` must include `batchId`, `studentId`, `name`, and `active`.
+- `students/{uid}` must include `batchId`, `studentId`, `name`, and `active`. New student registrations create this profile atomically with the corresponding user profile.
 - `faculty/{uid}` must include `displayName`, `active`, and assigned batch/lab arrays.
 
 Do not place a service account private key in this repository or in frontend files.

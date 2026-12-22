@@ -9,11 +9,63 @@ service cloud.firestore {
     function isFaculty() { return role() == 'faculty'; }
     function isStudent() { return role() == 'student'; }
     function validStatus(status) { return status in ['present','absent','late','excused']; }
+    function validStudentUserRegistration(uid) {
+      let studentPath = /databases/$(database)/documents/students/$(uid);
+      return signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasAll(['role','active','displayName','email','createdAt'])
+        && request.resource.data.keys().hasOnly(['role','active','displayName','email','createdAt'])
+        && request.resource.data.role == 'student'
+        && request.resource.data.active == true
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0
+        && request.resource.data.displayName.size() <= 100
+        && request.resource.data.email is string
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.createdAt == request.time
+        && existsAfter(studentPath)
+        && getAfter(studentPath).data.name == request.resource.data.displayName
+        && getAfter(studentPath).data.email == request.resource.data.email;
+    }
+    function validStudentProfileRegistration(uid) {
+      let userPath = /databases/$(database)/documents/users/$(uid);
+      let registrationId = request.resource.data.studentId;
+      return signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasAll(['name','email','studentId','department','year','semester','batchId','active','createdAt'])
+        && request.resource.data.keys().hasOnly(['name','email','studentId','department','year','semester','batchId','active','createdAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 100
+        && request.resource.data.email is string
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.studentId is string
+        && registrationId.matches('^[A-Z0-9-]{3,32}$')
+        && request.resource.data.department is string
+        && request.resource.data.department.size() > 0
+        && request.resource.data.department.size() <= 100
+        && request.resource.data.year in ['1','2','3','4']
+        && request.resource.data.semester is string
+        && request.resource.data.semester.size() > 0
+        && request.resource.data.semester.size() <= 30
+        && request.resource.data.batchId is string
+        && request.resource.data.batchId.size() > 0
+        && request.resource.data.batchId.size() <= 80
+        && exists(/databases/$(database)/documents/batches/$(request.resource.data.batchId))
+        && request.resource.data.active == true
+        && request.resource.data.createdAt == request.time
+        && existsAfter(userPath)
+        && getAfter(userPath).data.role == 'student'
+        && getAfter(userPath).data.active == true
+        && getAfter(userPath).data.displayName == request.resource.data.name
+        && getAfter(userPath).data.email == request.resource.data.email;
+    }
 
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow create: if isAdmin()
-        && request.resource.data.role in ['admin','faculty','student'];
+        && request.resource.data.role in ['admin','faculty','student']
+        || validStudentUserRegistration(uid);
       allow update: if isAdmin()
         && request.resource.data.role == resource.data.role;
       allow delete: if isAdmin();
@@ -21,7 +73,24 @@ service cloud.firestore {
 
     match /students/{uid} {
       allow read: if isAdmin() || (isStudent() && request.auth.uid == uid) || isFaculty();
-      allow create, update: if isAdmin();
+      allow create: if isAdmin() || validStudentProfileRegistration(uid);
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+    match /student_registration_ids/{studentId} {
+      allow read: if isAdmin();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasAll(['uid','studentId','createdAt'])
+        && request.resource.data.keys().hasOnly(['uid','studentId','createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.studentId == studentId
+        && studentId.matches('^[A-Z0-9-]{3,32}$')
+        && request.resource.data.createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'student'
+        && existsAfter(/databases/$(database)/documents/students/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/students/$(request.auth.uid)).data.studentId == studentId;
+      allow update: if false;
       allow delete: if isAdmin();
     }
     match /faculty/{uid} {
