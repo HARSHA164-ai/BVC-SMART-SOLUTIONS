@@ -1,7 +1,6 @@
 import { signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, setPersistence, browserLocalPersistence, browserSessionPersistence, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { doc, getDoc } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { auth, db, isFirebaseConfigured } from "./firebase-config.js";
-
 function authServices() {
   if (!isFirebaseConfigured() || !auth || !db) return null;
   return { auth, db };
