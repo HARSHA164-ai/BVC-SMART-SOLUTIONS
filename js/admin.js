@@ -70,7 +70,7 @@ async function start() {
       const rows = snap.docs.map((item) => ({ id:item.id, ...item.data() }));
       target.className = "table-responsive";
       target.innerHTML = `<table class="data-table"><thead><tr><th>Name / ID</th><th>Details</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map((row) => `<tr><td><strong>${escapeHtml(row.name || row.displayName || row.pcNumber || row.id)}</strong></td><td>${escapeHtml(row.email || row.code || row.location || row.status || "—")}</td><td><span class="status-pill ${row.active === false ? "status-inactive" : "status-active"}">${row.active === false ? "Inactive" : "Active"}</span></td><td><button class="module-tab edit-row" data-id="${row.id}" data-name="${escapeHtml(row.name || row.displayName || "")}">Edit</button></td></tr>`).join("")}</tbody></table>`;
-      target.querySelectorAll(".edit-row").forEach((button) => button.addEventListener("click", () => openRecordModal(collectionName,singular,button.dataset.id,{ name:button.dataset.name })));
+      target.querySelectorAll(".edit-row").forEach((button, index) => button.addEventListener("click", () => openRecordModal(collectionName,singular,rows[index].id,rows[index])));
       document.getElementById("tableSearch").addEventListener("input",(event) => {
         const term=event.target.value.toLowerCase();
         target.querySelectorAll("tbody tr").forEach((tr) => tr.style.display=tr.textContent.toLowerCase().includes(term)?"":"none");
@@ -80,22 +80,37 @@ async function start() {
 
   function openRecordModal(collectionName,singular,id=null,prefill={}) {
     const fields = singular === "Student" || singular === "Faculty"
-      ? `<div><label>Name</label><input id="recordName" value="${escapeHtml(prefill.name)}"></div><div><label>Email</label><input id="recordEmail" type="email"></div><div><label>Roll / Staff ID</label><input id="recordCode"></div><div class="full"><label>Batch / Department</label><input id="recordBatch"></div>`
-      : `<div><label>Name / Number</label><input id="recordName" value="${escapeHtml(prefill.name)}"></div><div><label>Code</label><input id="recordCode"></div><div class="full"><label>Details</label><textarea id="recordDetails"></textarea></div>`;
+      ? `<div><label>Name</label><input id="recordName" required maxlength="100"></div><div><label>Email</label><input id="recordEmail" type="email" required maxlength="254"></div><div><label>Roll / Staff ID</label><input id="recordCode" required maxlength="80"></div><div class="full"><label>Batch / Department</label><input id="recordBatch" required maxlength="100"></div>`
+      : `<div><label>Name / Number</label><input id="recordName" required maxlength="100"></div><div><label>Code</label><input id="recordCode" required maxlength="80"></div><div class="full"><label>Details</label><textarea id="recordDetails" maxlength="1000"></textarea></div>`;
     openModal(`Add ${singular}`,fields,async () => {
-      const payload={updatedAt:serverTimestamp()};
-      payload.name=document.getElementById("recordName").value.trim();
-      payload.code=document.getElementById("recordCode")?.value.trim();
-      payload.email=document.getElementById("recordEmail")?.value.trim();
-      payload.batchId=document.getElementById("recordBatch")?.value.trim();
-      payload.details=document.getElementById("recordDetails")?.value.trim();
-      payload.active=true;
-      if (!payload.name) throw new Error("Name or number is required.");
+      const readField = (fieldId,label,required=false) => {
+        const field=document.getElementById(fieldId);
+        if (!field) {
+          if (required) throw new Error(`${label} is required.`);
+          return undefined;
+        }
+        const value=field.value.trim();
+        if (required && !value) throw new Error(`${label} is required.`);
+        if (field.type==="email" && value && !field.validity.valid) throw new Error("Enter a valid email address.");
+        return value;
+      };
+      const payload={
+        name:readField("recordName","Name",true),
+        code:readField("recordCode","Code",true),
+        active:id ? prefill.active !== false : true,
+        updatedAt:serverTimestamp()
+      };
+      const email=readField("recordEmail","Email",singular==="Student" || singular==="Faculty");
+      const batchId=readField("recordBatch","Batch or department",singular==="Student" || singular==="Faculty");
+      const details=readField("recordDetails","Details");
+      if (email !== undefined) payload.email=email;
+      if (batchId !== undefined) payload.batchId=batchId;
+      if (details !== undefined) payload.details=details;
+
       if (id) await updateDoc(doc(db,collectionName,id),payload);
       else {
         if (singular === "Student" || singular === "Faculty") {
-          if (!payload.email) throw new Error("Email is required.");
-          throw new Error("Spark plan: create the Firebase Authentication account in the Firebase Console first. Then add its profile UID as a trusted initial provision.");
+          throw new Error("Create the Firebase Authentication account first, then add its profile using the account UID.");
         }
         payload.createdAt=serverTimestamp();
         await addDoc(collection(db,collectionName),payload);
@@ -103,6 +118,16 @@ async function start() {
       toast(`${singular} ${id ? "updated" : "created"} successfully.`);
       await collectionView(collectionName,singular);
     });
+    for (const [fieldId,value] of Object.entries({
+      recordName:prefill.name,
+      recordCode:prefill.code,
+      recordEmail:prefill.email,
+      recordBatch:prefill.batchId,
+      recordDetails:prefill.details
+    })) {
+      const field=document.getElementById(fieldId);
+      if (field && value !== undefined && value !== null) field.value=value;
+    }
   }
 
   function openQuickAdd() {
