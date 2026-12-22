@@ -10,7 +10,7 @@ export const firebaseConfig = {
   messagingSenderId: "311038154836",
   appId: "1:311038154836:web:3d697c3917888a1acd35c1"
 };
-a
+
 export function isFirebaseConfigured() {
   return Object.values(firebaseConfig).every((value) =>
     typeof value === "string" && value.trim() !== "" && !value.startsWith("YOUR_")
