@@ -1,0 +1,70 @@
+import { requireRole } from "./guards.js";
+import { renderShell, statCard } from "./dashboard.js";
+import { escapeHtml, icon, toast } from "./utils.js";
+import { collection, getDocs, query, where, doc, getDoc } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+async function start(){
+  let session;
+  try{session=await requireRole("student")}catch{return}
+  const {profile,db,auth}=session;
+  const sections=[
+    {id:"overview",label:"Dashboard",icon:"layout-dashboard",render:overview},
+    {id:"attendance",label:"My Attendance",icon:"clipboard-check",render:attendanceView},
+    {id:"marks",label:"My Marks",icon:"badge-check",render:marksView},
+    {id:"pc",label:"My PC",icon:"monitor",render:pcView},
+    {id:"profile",label:"Profile",icon:"user",render:profileView}
+  ];
+  renderShell("student",profile,sections,"");
+  overview();
+
+  async function overview(){
+    let attendance=[],marks=[];
+    try{
+      [attendance,marks]=await Promise.all([
+        getDocs(query(collection(db,"attendance"),where("studentUid","==",auth.currentUser.uid))),
+        getDocs(query(collection(db,"observation_marks"),where("studentUid","==",auth.currentUser.uid)))
+      ]);
+    }catch{}
+    const records=attendance.docs?attendance.docs.map(d=>d.data()):[];
+    const present=records.filter(r=>r.status==="present").length;
+    const percent=records.length?Math.round(present/records.length*100):0;
+    const markRows=marks.docs?marks.docs.map(d=>d.data()):[];
+    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Welcome, ${escapeHtml(profile.displayName||"Student")}</h1><p>Track your laboratory attendance and performance.</p></div><button class="primary-action" id="scanQr">${icon("scan-line")}<span>Scan QR</span></button></div><div class="stats-grid">${statCard("Attendance",`${percent}%`,"pie-chart",percent<75?"Warning":"Live")}${statCard("Total Sessions",records.length,"calendar-days","Live")}${statCard("Present",present,"clipboard-check","Live")}${statCard("Latest Marks",markRows.length?`${markRows[markRows.length-1].total}/20`:"—","badge-check","Live")}</div>${percent<75&&records.length?`<div class="alert alert-warning" style="border-radius:12px">Your attendance is below the 75% warning threshold.</div>`:""}<div class="dashboard-grid"><section class="panel"><div class="panel-header"><h2>Attendance trend</h2></div><div class="empty-state"><strong>${records.length?"Personal attendance summary":"Awaiting attendance data"}</strong><span>${records.length?`${present} present across ${records.length} recorded sessions.`:"No attendance has been recorded yet."}</span></div></section><section class="panel"><div class="panel-header"><h2>Recent performance</h2></div><div class="empty-state"><strong>${markRows.length?"Latest assessment available":"No marks recorded"}</strong><span>${markRows.length?`Your latest result is ${markRows[markRows.length-1].total}/20.`:"Marks will appear after faculty evaluation."}</span></div></section></div>`;
+    document.getElementById("scanQr").addEventListener("click",()=>{toast("Open the camera-enabled QR page for a session check-in.","warning");location.href="checkin.html"});
+  }
+
+  async function attendanceView(){
+    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>My Attendance</h1><p>Personal attendance history and session status.</p></div></div><div class="data-panel"><div id="studentAttendance" class="empty-state">Loading attendance...</div></div>`;
+    try{
+      const snap=await getDocs(query(collection(db,"attendance"),where("studentUid","==",auth.currentUser.uid)));
+      const target=document.getElementById("studentAttendance");
+      if(snap.empty){target.innerHTML=`${icon("clipboard-x")}<strong>No attendance records</strong><span>Your session history will appear here.</span>`;return}
+      target.className="table-responsive";target.innerHTML=`<table class="data-table"><thead><tr><th>Session</th><th>Date</th><th>Status</th></tr></thead><tbody>${snap.docs.map(d=>{const r=d.data();return`<tr><td>${escapeHtml(r.sessionId||"—")}</td><td>${escapeHtml(r.recordedAt?.toDate?.().toLocaleDateString()||"—")}</td><td><span class="status-pill ${r.status==="present"?"status-present":"status-absent"}">${escapeHtml(r.status||"absent")}</span></td></tr>`}).join("")}</tbody></table>`;
+    }catch(error){document.getElementById("studentAttendance").innerHTML=`<strong>Unable to load attendance</strong><span>${escapeHtml(error.message)}</span>`}
+  }
+
+  async function marksView(){
+    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>My Observation Marks</h1><p>Your authorized 20-mark assessment history.</p></div></div><div class="data-panel"><div id="studentMarks" class="empty-state">Loading marks...</div></div>`;
+    try{
+      const snap=await getDocs(query(collection(db,"observation_marks"),where("studentUid","==",auth.currentUser.uid)));
+      const target=document.getElementById("studentMarks");
+      if(snap.empty){target.innerHTML=`${icon("badge-x")}<strong>No marks recorded</strong>`;return}
+      target.className="table-responsive";target.innerHTML=`<table class="data-table"><thead><tr><th>Session</th><th>Preparation</th><th>Execution</th><th>Code</th><th>Record</th><th>Viva</th><th>Total</th></tr></thead><tbody>${snap.docs.map(d=>{const r=d.data();return`<tr><td>${escapeHtml(r.sessionId)}</td><td>${r.labPreparation}</td><td>${r.practicalExecution}</td><td>${r.code}</td><td>${r.record}</td><td>${r.viva}</td><td><strong>${r.total}/20</strong></td></tr>`}).join("")}</tbody></table>`;
+    }catch(error){document.getElementById("studentMarks").innerHTML=`<strong>Unable to load marks</strong><span>${escapeHtml(error.message)}</span>`}
+  }
+
+  async function pcView(){
+    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Current PC Allocation</h1><p>Your active laboratory workstation assignment.</p></div></div><div class="data-panel"><div id="studentPc" class="empty-state">Loading allocation...</div></div>`;
+    try{
+      const snap=await getDocs(query(collection(db,"pc_allocations"),where("studentUid","==",auth.currentUser.uid),where("status","==","occupied")));
+      const target=document.getElementById("studentPc");
+      if(snap.empty){target.innerHTML=`${icon("monitor-off")}<strong>No active PC allocation</strong>`;return}
+      const r=snap.docs[0].data();target.className="panel";target.innerHTML=`<div class="stat-card" style="box-shadow:none"><div class="stat-icon">${icon("monitor")}</div><strong>${escapeHtml(r.pcId)}</strong><span>Session ${escapeHtml(r.sessionId)}</span></div>`;
+    }catch(error){document.getElementById("studentPc").innerHTML=`<strong>Unable to load allocation</strong><span>${escapeHtml(error.message)}</span>`}
+  }
+
+  function profileView(){
+    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>My Profile</h1><p>Account and academic information.</p></div></div><div class="panel"><div class="form-grid"><div><label>Display name</label><input value="${escapeHtml(profile.displayName||"")}" readonly></div><div><label>Email</label><input value="${escapeHtml(profile.email||auth.currentUser.email||"")}" readonly></div><div><label>Role</label><input value="Student" readonly></div><div><label>Account status</label><input value="${profile.active===false?"Inactive":"Active"}" readonly></div><div class="full"><label>Batch</label><input value="${escapeHtml(profile.batchId||"Not assigned")}" readonly></div></div></div>`;
+  }
+}
+start();

@@ -1,0 +1,170 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function active() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && profile().data.active != false; }
+    function role() { return active() ? profile().data.role : null; }
+    function isAdmin() { return role() == 'admin'; }
+    function isFaculty() { return role() == 'faculty'; }
+    function isStudent() { return role() == 'student'; }
+    function validStatus(status) { return status in ['present','absent','late','excused']; }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if isAdmin()
+        && request.resource.data.role in ['admin','faculty','student'];
+      allow update: if isAdmin()
+        && request.resource.data.role == resource.data.role;
+      allow delete: if isAdmin();
+    }
+
+    match /students/{uid} {
+      allow read: if isAdmin() || (isStudent() && request.auth.uid == uid) || isFaculty();
+      allow create, update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+    match /faculty/{uid} {
+      allow read: if isAdmin() || (isFaculty() && request.auth.uid == uid);
+      allow create, update, delete: if isAdmin();
+    }
+    match /batches/{id} { allow read: if active(); allow write: if isAdmin(); }
+    match /labs/{id} { allow read: if active(); allow write: if isAdmin(); }
+    match /lab_pcs/{id} {
+      allow read: if active();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (isFaculty() && request.resource.data.status in ['available','occupied','maintenance']);
+    }
+
+    match /lab_sessions/{id} {
+      allow read: if active() && (isAdmin() || resource.data.facultyUid == request.auth.uid || isStudent());
+      allow create: if isFaculty()
+        && request.resource.data.facultyUid == request.auth.uid
+        && request.resource.data.status == 'active'
+        && request.resource.data.batchId is string
+        && request.resource.data.labId is string
+        && request.resource.data.subject is string
+        && request.resource.data.duration is number
+        && request.resource.data.duration >= 5
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.qrNonce is string
+        && request.resource.data.qrNonce.size() >= 16;
+      allow update: if isAdmin()
+        || (isFaculty() && resource.data.facultyUid == request.auth.uid
+          && request.resource.data.facultyUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (isFaculty() && resource.data.facultyUid == request.auth.uid);
+    }
+
+    match /attendance/{id} {
+      allow read: if isAdmin()
+        || (isFaculty() && resource.data.facultyUid == request.auth.uid)
+        || (isStudent() && resource.data.studentUid == request.auth.uid);
+
+      allow create: if isStudent()
+        && id == request.resource.data.sessionId + '_' + request.auth.uid
+        && validStatus(request.resource.data.status)
+        && request.resource.data.status == 'present'
+        && request.resource.data.source == 'qr'
+        && request.resource.data.studentUid == request.auth.uid
+        && exists(/databases/$(database)/documents/students/$(request.auth.uid))
+        && exists(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId))
+        && get(/databases/$(database)/documents/students/$(request.auth.uid)).data.active != false
+        && get(/databases/$(database)/documents/students/$(request.auth.uid)).data.batchId
+           == get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.batchId
+        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.status == 'active'
+        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.expiresAt > request.time
+        && request.resource.data.qrNonce is string
+        && request.resource.data.qrNonce
+           == get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.qrNonce;
+
+      allow create: if isFaculty()
+        && id == request.resource.data.sessionId + '_' + request.resource.data.studentUid
+        && validStatus(request.resource.data.status)
+        && request.resource.data.source == 'manual'
+        && exists(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId))
+        && exists(/databases/$(database)/documents/students/$(request.resource.data.studentUid))
+        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.facultyUid == request.auth.uid
+        && get(/databases/$(database)/documents/students/$(request.resource.data.studentUid)).data.batchId
+           == get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.batchId;
+
+      allow update: if isAdmin()
+        || (isFaculty() && resource.data.facultyUid == request.auth.uid
+          && validStatus(request.resource.data.status));
+      allow delete: if isAdmin();
+    }
+
+    match /attendance_audit_logs/{id} {
+      allow read: if isAdmin() || (isFaculty() && resource.data.facultyUid == request.auth.uid);
+      allow create: if isFaculty()
+        && request.resource.data.facultyUid == request.auth.uid
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() >= 3
+        && request.resource.data.attendanceId is string
+        && validStatus(request.resource.data.previousStatus)
+        && validStatus(request.resource.data.updatedStatus);
+      allow update, delete: if false;
+    }
+
+    match /pc_allocations/{id} {
+      allow read: if isAdmin()
+        || (isFaculty() && resource.data.facultyUid == request.auth.uid)
+        || (isStudent() && resource.data.studentUid == request.auth.uid);
+      allow create: if isFaculty()
+        && request.resource.data.facultyUid == request.auth.uid
+        && request.resource.data.status == 'occupied'
+        && request.resource.data.sessionId is string
+        && request.resource.data.studentUid is string
+        && request.resource.data.pcId is string
+        && exists(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId))
+        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.facultyUid == request.auth.uid
+        && exists(/databases/$(database)/documents/students/$(request.resource.data.studentUid))
+        && get(/databases/$(database)/documents/students/$(request.resource.data.studentUid)).data.batchId
+           == get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.batchId;
+      allow update: if isAdmin() || (isFaculty() && resource.data.facultyUid == request.auth.uid);
+      allow delete: if isAdmin() || (isFaculty() && resource.data.facultyUid == request.auth.uid);
+    }
+
+    match /observation_marks/{id} {
+      allow read: if isAdmin()
+        || (isStudent() && resource.data.studentUid == request.auth.uid)
+        || (isFaculty() && resource.data.facultyUid == request.auth.uid);
+      allow create, update: if isFaculty()
+        && id == request.resource.data.sessionId + '_' + request.resource.data.studentUid
+        && request.resource.data.facultyUid == request.auth.uid
+        && exists(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId))
+        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.facultyUid == request.auth.uid
+        && request.resource.data.labPreparation is number
+        && request.resource.data.labPreparation >= 0 && request.resource.data.labPreparation <= 4
+        && request.resource.data.practicalExecution is number
+        && request.resource.data.practicalExecution >= 0 && request.resource.data.practicalExecution <= 6
+        && request.resource.data.code is number
+        && request.resource.data.code >= 0 && request.resource.data.code <= 5
+        && request.resource.data.record is number
+        && request.resource.data.record >= 0 && request.resource.data.record <= 3
+        && request.resource.data.viva is number
+        && request.resource.data.viva >= 0 && request.resource.data.viva <= 2
+        && request.resource.data.total is number
+        && request.resource.data.total >= 0 && request.resource.data.total <= 20
+        && request.resource.data.maximum == 20;
+      allow delete: if isAdmin();
+    }
+
+    match /observation_mark_history/{id} {
+      allow read: if isAdmin() || (isFaculty() && resource.data.facultyUid == request.auth.uid);
+      allow create: if isFaculty()
+        && request.resource.data.facultyUid == request.auth.uid
+        && request.resource.data.updatedMarks is map;
+      allow update, delete: if false;
+    }
+
+    match /notifications/{id} {
+      allow read: if active() && resource.data.uid == request.auth.uid;
+      allow create: if isAdmin();
+      allow update, delete: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+  }
+}

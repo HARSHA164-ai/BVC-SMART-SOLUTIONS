@@ -1,0 +1,30 @@
+:root {
+  --navy:#142B4D; --blue:#2563EB; --cyan:#06B6D4; --ink:#172033;
+  --muted:#64748B; --surface:#FFFFFF; --canvas:#F5F8FC; --line:#E5EAF2;
+  --success:#16A34A; --warning:#F59E0B; --danger:#DC2626;
+  --shadow:0 14px 34px rgba(20,43,77,.10); --radius:16px;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:Inter,system-ui,-apple-system,sans-serif;color:var(--ink);background:var(--canvas)}
+button,input,select,textarea{font:inherit}
+.auth-page{min-height:100vh}
+.initial-loader{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:linear-gradient(145deg,#fff,#edf4ff);transition:.5s}
+.brand-loader{text-align:center}.brand-loader h1{color:var(--navy);font-size:22px;letter-spacing:1.5px;margin:16px 0}
+.loader-logo,.brand-mark{width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,var(--navy),var(--blue));color:#fff;display:grid;place-items:center;margin:auto;box-shadow:0 12px 28px rgba(37,99,235,.25)}
+.brand-mark svg{width:34px;height:34px}.brand-mark.small{width:48px;height:48px;border-radius:14px;margin:0 12px 0 0}.brand-mark.small svg{width:26px;height:26px}
+.loading-ring{width:48px;height:48px;border:4px solid #dbe8ff;border-top-color:var(--blue);border-radius:50%;margin:14px auto;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.login-shell{min-height:100vh}.login-grid{min-height:100vh;display:grid;grid-template-columns:minmax(360px,44%) 1fr}
+.login-showcase{background:linear-gradient(145deg,#112744,#1f4e86);color:#fff;display:grid;align-items:center;padding:8vw;position:relative;overflow:hidden}
+.login-showcase:after{content:"";position:absolute;width:420px;height:420px;border:1px solid rgba(255,255,255,.12);border-radius:50%;right:-180px;bottom:-210px;box-shadow:0 0 0 70px rgba(255,255,255,.025),0 0 0 140px rgba(255,255,255,.018)}
+.showcase-content{position:relative;z-index:1}.showcase-content .brand-mark{margin:0 0 30px}.showcase-content h1{font-size:clamp(38px,5vw,68px);line-height:.92;font-weight:800;letter-spacing:-3px}.showcase-content h1 span{color:#67B9FF}.showcase-content>p{font-size:18px;color:#C8D6EA;margin:22px 0 44px}
+.showcase-stats{display:flex;gap:36px}.showcase-stats div{display:flex;flex-direction:column}.showcase-stats strong{font-size:18px}.showcase-stats span{font-size:12px;color:#AFC2DC;margin-top:4px}
+.login-panel{display:grid;place-items:center;padding:32px;background:#fff}.login-card{width:min(440px,100%);animation:fadeUp .55s ease}.mobile-brand{display:none}
+.eyebrow{color:var(--blue)!important;text-transform:uppercase;font-size:12px!important;font-weight:800;letter-spacing:1.4px;margin-bottom:8px}.login-card h2{font-size:32px;letter-spacing:-1px;margin:0}.login-subtitle{color:var(--muted);margin:10px 0 30px}
+.form-field{margin-bottom:18px}.form-field label{display:block;font-size:13px;font-weight:700;margin-bottom:8px}.input-with-icon{position:relative}.input-with-icon>i,.input-with-icon>svg{position:absolute;width:18px;height:18px;left:14px;top:50%;transform:translateY(-50%);color:#94A3B8}
+.input-with-icon input{width:100%;height:50px;border:1px solid var(--line);border-radius:12px;padding:0 48px 0 44px;outline:none;background:#fff}.input-with-icon input:focus{border-color:var(--blue);box-shadow:0 0 0 4px rgba(37,99,235,.09)}
+.password-toggle{position:absolute;right:10px;top:50%;transform:translateY(-50%);width:36px;height:36px;border:0;background:none;color:var(--muted)}.password-toggle svg{width:18px}
+.login-options{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin:6px 0 22px}.login-options label{display:flex;gap:8px;align-items:center}.link-button{border:0;background:none;color:var(--blue);font-weight:700}
+.login-button{height:52px;border-radius:12px;background:var(--blue);border:0;font-weight:800;box-shadow:0 10px 20px rgba(37,99,235,.18)}
+.checkin-card{width:min(480px,calc(100% - 32px));margin:12vh auto;text-align:center;padding:48px 32px;border-radius:24px;background:#fff;box-shadow:var(--shadow)}.checkin-card .brand-mark{margin:0 auto 20px}
+.alert{border:0;border-radius:10px;font-size:13px}.toast-container{position:fixed;right:18px;top:18px;z-index:10000}.toast{border:0;border-radius:12px;box-shadow:var(--shadow)}

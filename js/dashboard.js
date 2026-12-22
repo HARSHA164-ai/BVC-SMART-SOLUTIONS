@@ -1,0 +1,55 @@
+import { logout } from "./auth.js";
+import { escapeHtml, icon } from "./utils.js";
+
+export function renderShell(role, profile, sections, content) {
+  const labels = { admin:"Administrator", faculty:"Faculty", student:"Student" };
+  const navItems = sections.map((section) => ({
+    id: section.id, label: section.label, icon: section.icon
+  }));
+  document.getElementById("appShell").innerHTML = `
+    <div class="app-layout">
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-brand">
+          <div class="brand-mark">${icon("graduation-cap")}</div>
+          <div><strong>BVC SMART</strong><strong>SOLUTION</strong><span>${labels[role]} Portal</span></div>
+        </div>
+        <ul class="nav-list">
+          ${navItems.map((item, index) => `<li><button class="nav-link-app ${index === 0 ? "active" : ""}" data-section="${item.id}">${icon(item.icon)}<span>${escapeHtml(item.label)}</span></button></li>`).join("")}
+        </ul>
+        <div class="sidebar-footer"><button id="logoutButton" class="logout-button">${icon("log-out")}<span>Sign out</span></button></div>
+      </aside>
+      <main class="main-area">
+        <header class="topbar">
+          <button class="mobile-menu" id="mobileMenu" aria-label="Open menu">${icon("menu")}</button>
+          <div class="topbar-search">${icon("search")}<input id="globalSearch" placeholder="Search workspace..."></div>
+          <div class="user-menu"><div class="avatar">${escapeHtml((profile.displayName || profile.email || "U").charAt(0).toUpperCase())}</div><div class="user-copy"><strong>${escapeHtml(profile.displayName || "User")}</strong><span>${labels[role]}</span></div></div>
+        </header>
+        <div class="content" id="mainContent">${content}</div>
+      </main>
+    </div>
+    <div id="contentOverlay"></div>`;
+  if (window.lucide) lucide.createIcons();
+  document.getElementById("logoutButton").addEventListener("click", logout);
+  document.getElementById("mobileMenu").addEventListener("click", () => {
+    document.getElementById("sidebar").classList.add("open");
+    document.getElementById("contentOverlay").className = "content-overlay";
+  });
+  document.getElementById("contentOverlay").addEventListener("click", () => {
+    document.getElementById("sidebar").classList.remove("open");
+    document.getElementById("contentOverlay").className = "";
+  });
+  document.querySelectorAll(".nav-link-app").forEach((button) => {
+    button.addEventListener("click", () => {
+      document.querySelectorAll(".nav-link-app").forEach((item) => item.classList.remove("active"));
+      button.classList.add("active");
+      const section = sections.find((item) => item.id === button.dataset.section);
+      if (section?.render) section.render();
+      document.getElementById("sidebar").classList.remove("open");
+      document.getElementById("contentOverlay").className = "";
+    });
+  });
+}
+
+export function statCard(title, value, iconName, trend = "") {
+  return `<article class="stat-card"><div class="stat-top"><div class="stat-icon">${icon(iconName)}</div><span class="trend">${escapeHtml(trend)}</span></div><strong>${escapeHtml(value)}</strong><span>${escapeHtml(title)}</span></article>`;
+}

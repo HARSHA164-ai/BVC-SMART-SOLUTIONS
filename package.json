@@ -1,0 +1,10 @@
+{
+  "name":"bvc-smart-solution",
+  "version":"1.0.0",
+  "private":true,
+  "scripts":{
+    "serve":"npx serve -l 3000 .",
+    "firebase:deploy":"firebase deploy --only firestore:rules,firestore:indexes",
+    "test":"node --check js/auth.js && node --check js/guards.js && node --check js/admin.js && node --check js/faculty.js && node --check js/student.js && node --check js/attendance.js && node --check js/qr-scanner.js"
+  }
+}
