@@ -1,28 +1,48 @@
-import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import { getAuth, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, setPersistence, browserLocalPersistence, browserSessionPersistence, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { getFirestore, doc, getDoc } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { firebaseConfig, isFirebaseConfigured } from "./firebase-config.js";
+import { signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, setPersistence, browserLocalPersistence, browserSessionPersistence, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { doc, getDoc } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { auth, db, isFirebaseConfigured } from "./firebase-config.js";
 
 function authServices() {
-  if (!isFirebaseConfigured()) return null;
-  const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
-  return { auth: getAuth(app), db: getFirestore(app) };
+  if (!isFirebaseConfigured() || !auth || !db) return null;
+  return { auth, db };
 }
 
 export async function getSessionRedirect() {
   const services = authServices();
-  if (!services) return;
-  onAuthStateChanged(services.auth, async (user) => {
-    if (!user) return;
-    const snap = await getDoc(doc(services.db, "users", user.uid));
-    if (snap.exists() && snap.data().active !== false) {
-      window.location.replace(`${snap.data().role}.html`);
-    }
+  if (!services) throw new Error("Firebase configuration is missing. Add your project settings in js/firebase-config.js.");
+  return new Promise((resolve, reject) => {
+    let unsubscribe = () => {};
+    unsubscribe = onAuthStateChanged(services.auth, async (user) => {
+      unsubscribe();
+      if (!user) {
+        resolve(false);
+        return;
+      }
+      try {
+        const snap = await getDoc(doc(services.db, "users", user.uid));
+        const role = snap.exists() ? snap.data().role : null;
+        if (snap.exists() && snap.data().active !== false && ["admin", "faculty", "student"].includes(role)) {
+          window.location.replace(`${role}.html`);
+          resolve(true);
+          return;
+        }
+        resolve(false);
+      } catch (error) {
+        reject(error);
+      }
+    }, reject);
   });
 }
 
 if (document.getElementById("loginForm")) {
+  window.__bvcLoginModuleReady = true;
+  clearTimeout(window.__bvcLoginModuleTimeout);
   if (window.lucide) lucide.createIcons();
+  if (!authServices()) {
+    const alert = document.getElementById("loginAlert");
+    alert.className = "alert alert-danger";
+    alert.textContent = "Firebase could not be initialized. Check the project settings in js/firebase-config.js and reload.";
+  }
   document.getElementById("togglePassword").addEventListener("click", () => {
     const input = document.getElementById("password");
     input.type = input.type === "password" ? "text" : "password";

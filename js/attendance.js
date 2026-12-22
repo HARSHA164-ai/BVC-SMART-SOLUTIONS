@@ -1,7 +1,6 @@
-import { initializeApp,getApps } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import { getAuth,onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { firebaseConfig,isFirebaseConfigured } from "./firebase-config.js";
-import { getFirestore, doc, getDoc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { auth, db, isFirebaseConfigured } from "./firebase-config.js";
+import { doc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 if(window.lucide)lucide.createIcons();
 const message=document.getElementById("checkinMessage");
@@ -13,9 +12,6 @@ const token=params.get("token");
 if(!isFirebaseConfigured()){message.textContent="Firebase setup is required. Configure js/firebase-config.js before using QR check-in."}
 else if(!sessionId||!token){message.textContent="Invalid or incomplete attendance QR code."}
 else{
-  const app=getApps().length?getApps()[0]:initializeApp(firebaseConfig);
-  const auth=getAuth(app);
-  const db=getFirestore(app);
   onAuthStateChanged(auth,(user)=>{
     if(!user){message.textContent="Sign in as a student to complete attendance.";button.textContent="Go to login";button.classList.remove("d-none");button.onclick=()=>location.href="login.html";return}
     message.textContent="Secure token detected. Confirm your check-in.";

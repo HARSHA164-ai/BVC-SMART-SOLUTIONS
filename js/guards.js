@@ -1,13 +1,11 @@
-import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { getFirestore, doc, getDoc } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { firebaseConfig, isFirebaseConfigured } from "./firebase-config.js";
+import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { doc, getDoc } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { app, auth, db, isFirebaseConfigured } from "./firebase-config.js";
 
-let app;
 export function services() {
   if (!isFirebaseConfigured()) throw new Error("Firebase configuration is missing. Add your web app settings in js/firebase-config.js.");
-  app ||= getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
-  return { app, auth: getAuth(app), db: getFirestore(app) };
+  if (!app || !auth || !db) throw new Error("Firebase could not be initialized. Check js/firebase-config.js and reload.");
+  return { app, auth, db };
 }
 
 export async function requireRole(expectedRole) {
@@ -15,7 +13,15 @@ export async function requireRole(expectedRole) {
     document.body.innerHTML = `<main style="max-width:680px;margin:80px auto;padding:24px;font-family:Inter,sans-serif"><h1>Firebase setup required</h1><p>Configure <code>js/firebase-config.js</code> with credentials from Firebase Project Settings &gt; Your apps.</p></main>`;
     throw new Error("Firebase configuration missing");
   }
-  const { auth, db } = services();
+  let firebaseServices;
+  try {
+    firebaseServices = services();
+  } catch (error) {
+    document.body.innerHTML = `<main style="max-width:680px;margin:80px auto;padding:24px;font-family:Inter,sans-serif"><h1>Unable to initialize secure workspace</h1><p id="firebaseInitializationError"></p><p>Check the Firebase web app settings in <code>js/firebase-config.js</code>, then reload.</p></main>`;
+    document.getElementById("firebaseInitializationError").textContent = error.message;
+    throw error;
+  }
+  const { auth, db } = firebaseServices;
   return new Promise((resolve, reject) => {
     onAuthStateChanged(auth, async (user) => {
       if (!user) {

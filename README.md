@@ -19,6 +19,7 @@ Spark-plan Smart Lab Attendance & Marks Tracker built with HTML5, CSS3, Bootstra
 1. Create a Firebase project.
 2. Add a Web app under Project settings.
 3. Copy the web app configuration into `js/firebase-config.js`.
+   The module initializes the Firebase app once and exports the shared `app`, `auth`, and `db` instances.
 4. Enable Email/Password authentication.
 5. Create Cloud Firestore in production mode.
 6. Keep the project on the Firebase Spark (free) plan.

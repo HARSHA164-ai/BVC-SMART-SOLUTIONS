@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#142B4D">
   <title>BVC Smart Solution</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -17,7 +18,9 @@
       <div class="loader-logo"><i data-lucide="graduation-cap"></i></div>
       <h1>BVC SMART SOLUTION</h1>
       <div class="loading-ring"></div>
-      <p id="loadingText">Initializing secure workspace...</p>
+      <p id="loadingText" role="status">Initializing secure workspace...</p>
+      <p id="initializationError" class="d-none" role="alert"></p>
+      <button id="retryInitialization" class="btn btn-primary d-none" type="button" onclick="location.reload()">Try again</button>
     </div>
   </div>
   <main class="login-shell">
@@ -30,13 +33,37 @@
     </section>
   </main>
   <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+  <script>
+    window.showInitializationError = function (message) {
+      document.querySelector(".loading-ring").classList.add("d-none");
+      document.getElementById("loadingText").classList.add("d-none");
+      const error = document.getElementById("initializationError");
+      error.textContent = message || "Firebase could not be initialized. Check js/firebase-config.js and your network connection, then try again.";
+      error.classList.remove("d-none");
+      document.getElementById("retryInitialization").classList.remove("d-none");
+    };
+    window.addEventListener("error", function (event) {
+      if (event.target && event.target.tagName === "SCRIPT" && event.target.type === "module") {
+        window.showInitializationError();
+      }
+    }, true);
+    window.addEventListener("unhandledrejection", function () {
+      window.showInitializationError();
+    });
+    window.__bvcInitializationTimeout = setTimeout(function () {
+      window.showInitializationError("Firebase initialization is taking too long. Check your network connection and Firebase settings, then try again.");
+    }, 12000);
+  </script>
   <script type="module">
     import { getSessionRedirect } from "./js/auth.js";
     if (window.lucide) lucide.createIcons();
-    setTimeout(async () => {
-      await getSessionRedirect();
-      window.location.replace("login.html");
-    }, 1500);
+    try {
+      const redirected = await getSessionRedirect();
+      clearTimeout(window.__bvcInitializationTimeout);
+      if (!redirected) window.location.replace("login.html");
+    } catch (error) {
+      window.showInitializationError(error.message);
+    }
   </script>
 </body>
 </html>
