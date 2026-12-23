@@ -1,6 +1,6 @@
 import { requireRole } from "./guards.js";
 import { renderShell, statCard } from "./dashboard.js";
-import { escapeHtml, icon, toast, confirmAction, formatDate, createQrToken, hashQrToken, trapDialogFocus } from "./utils.js";
+import { escapeHtml, icon, toast, confirmAction, filterReportRows, formatDate, createQrToken, hashQrToken, trapDialogFocus } from "./utils.js";
 import { collection, getDocs, getDoc, doc, serverTimestamp, Timestamp, query, where, runTransaction } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { exportAttendance, exportMarks, loadAttendanceReportRows, loadMarksReportRows } from "./reports.js";
 
@@ -51,6 +51,13 @@ async function start() {
 
   function kolkataToday() {
     return new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  }
+
+  function createSessionCode() {
+    if(!globalThis.crypto?.getRandomValues)throw new Error("Secure session code generation is unavailable.");
+    const values=new Uint32Array(1);
+    globalThis.crypto.getRandomValues(values);
+    return String(10000000+(values[0]%90000000));
   }
 
   async function getAssignedSessions() {
@@ -245,7 +252,7 @@ async function start() {
   }
 
   function sessionsView() {
-    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Lab Sessions</h1><p>Create sessions and generate secure QR attendance.</p></div><button class="primary-action" id="newSession">${icon("plus")}<span>New session</span></button></div><div class="data-panel"><div class="table-toolbar"><div class="search-control">${icon("search")}<input id="sessionSearch" placeholder="Search sessions..."></div></div><div id="sessionData" class="empty-state">Loading sessions...</div></div>`;
+    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Lab Sessions</h1><p>Create sessions and generate short-lived QR attendance.</p></div><button class="primary-action" id="newSession">${icon("plus")}<span>New session</span></button></div><div class="data-panel"><div class="table-toolbar"><div class="search-control">${icon("search")}<input id="sessionSearch" aria-label="Search lab sessions" placeholder="Search sessions..."></div></div><div id="sessionData" class="empty-state">Loading sessions...</div></div>`;
     document.getElementById("newSession").addEventListener("click",newSessionModal);
     loadSessions();
   }
@@ -263,8 +270,9 @@ async function start() {
         const statusClass=normalized==="active"?"status-active":normalized==="completed"?"status-completed":normalized==="cancelled"?"status-cancelled":"status-scheduled";
         const start=timestampMillis(r.startAt)?new Date(timestampMillis(r.startAt)).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit"}):"—";
         const end=timestampMillis(r.endAt)?new Date(timestampMillis(r.endAt)).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit"}):"—";
-        return `<tr><td><strong>${escapeHtml(r.subject||r.title||"Lab Session")}</strong></td><td><code>${escapeHtml(r.sessionCode||"—")}</code></td><td>${escapeHtml(r.batchName||r.batchId||"—")} / ${escapeHtml(r.labName||r.labId||"—")}</td><td>${escapeHtml(r.sessionDate||formatDate(r.createdAt))}<br><small>${start}–${end}</small></td><td><span class="status-pill ${statusClass}">${escapeHtml(normalized)}</span></td><td><div class="table-actions">${normalized==="active"?`<button class="module-tab qr-row" data-id="${r.id}" title="Open session QR">${icon("qr-code")}<span>QR</span></button><button class="module-tab danger-row" data-id="${r.id}" title="End this lab session">${icon("circle-stop")}<span>End</span></button>`:""}${["active","scheduled"].includes(normalized)?`<button class="module-tab cancel-row" data-id="${r.id}" title="Cancel this lab session">${icon("x-circle")}<span>Cancel</span></button>`:""}<button class="module-tab copy-code" data-code="${escapeHtml(r.sessionCode||"")}" title="Copy 8-digit session code">${icon("copy")}<span>Copy</span></button></div></td></tr>`;
+        return `<tr><td><strong>${escapeHtml(r.subject||r.title||"Lab Session")}</strong></td><td><code>${escapeHtml(r.sessionCode||"—")}</code></td><td>${escapeHtml(r.batchName||r.batchId||"—")} / ${escapeHtml(r.labName||r.labId||"—")}</td><td>${escapeHtml(r.sessionDate||formatDate(r.createdAt))}<br><small>${start}–${end}</small></td><td><span class="status-pill ${statusClass}">${escapeHtml(normalized)}</span></td><td><div class="table-actions">${normalized==="scheduled"?`<button class="module-tab edit-session" data-id="${r.id}" title="Edit scheduled session">${icon("pencil")}<span>Edit</span></button>`:""}${normalized==="active"?`<button class="module-tab qr-row" data-id="${r.id}" title="Open session QR">${icon("qr-code")}<span>QR</span></button><button class="module-tab danger-row" data-id="${r.id}" title="End this lab session">${icon("circle-stop")}<span>End</span></button>`:""}${["active","scheduled"].includes(normalized)?`<button class="module-tab cancel-row" data-id="${r.id}" title="Cancel this lab session">${icon("x-circle")}<span>Cancel</span></button>`:""}<button class="module-tab copy-code" data-code="${escapeHtml(r.sessionCode||"")}" title="Copy 8-digit session code">${icon("copy")}<span>Copy</span></button></div></td></tr>`;
       }).join("")}</tbody></table>`;
+      target.querySelectorAll(".edit-session").forEach(b=>b.addEventListener("click",()=>editSessionModal(b.dataset.id)));
       target.querySelectorAll(".qr-row").forEach(b=>b.addEventListener("click",()=>showQr(b.dataset.id)));
       target.querySelectorAll(".danger-row").forEach(b=>b.addEventListener("click",()=>endSession(b.dataset.id)));
       target.querySelectorAll(".cancel-row").forEach(b=>b.addEventListener("click",()=>cancelSession(b.dataset.id)));
@@ -274,6 +282,59 @@ async function start() {
         target.querySelectorAll("tbody tr").forEach(row=>row.style.display=row.textContent.toLowerCase().includes(term)?"":"none");
       });
     }catch(error){target.innerHTML=`<strong>Unable to load sessions</strong><span>${escapeHtml(error.message)}</span>`}
+  }
+
+  async function editSessionModal(sessionId){
+    try{
+      const snap=await getDoc(doc(db,"lab_sessions",sessionId));
+      if(!snap.exists())throw new Error("Session not found.");
+      const row=snap.data();
+      if(row.facultyUid!==auth.currentUser.uid)throw new Error("This session is not assigned to you.");
+      if(row.status!=="scheduled")throw new Error("Only scheduled sessions can be edited.");
+      const [batchSnaps,labSnaps]=await Promise.all([
+        Promise.all(assignments.batchIds.map(id=>getDoc(doc(db,"batches",id)))),
+        Promise.all(assignments.labIds.map(id=>getDoc(doc(db,"labs",id))))
+      ]);
+      const sessionDate=row.sessionDate||new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(timestampMillis(row.startAt)?new Date(timestampMillis(row.startAt)):new Date());
+      const startTime=timestampMillis(row.startAt)?new Date(timestampMillis(row.startAt)).toLocaleTimeString("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",hour12:false}):"09:00";
+      const endTime=timestampMillis(row.endAt)?new Date(timestampMillis(row.endAt)).toLocaleTimeString("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",hour12:false}):"10:30";
+      openModal("Edit Scheduled Session",`
+        <div class="full"><label for="editSubject">Session title / subject</label><input id="editSubject" required maxlength="120" value="${escapeHtml(row.subject||row.title||"")}"></div>
+        <div><label for="editBatch">Batch</label><select id="editBatch" required>${batchSnaps.filter(s=>s.exists()).map(s=>`<option value="${escapeHtml(s.id)}" ${s.id===row.batchId?"selected":""}>${escapeHtml(s.data().name||s.id)}</option>`).join("")}</select></div>
+        <div><label for="editLab">Laboratory</label><select id="editLab" required>${labSnaps.filter(s=>s.exists()).map(s=>`<option value="${escapeHtml(s.id)}" ${s.id===row.labId?"selected":""}>${escapeHtml(s.data().name||s.data().labNumber||s.id)}</option>`).join("")}</select></div>
+        <div><label for="editSessionDate">Session date</label><input id="editSessionDate" type="date" required value="${escapeHtml(sessionDate)}"></div>
+        <div><label for="editStartTime">Start time (Asia/Kolkata)</label><input id="editStartTime" type="time" required value="${escapeHtml(startTime)}"></div>
+        <div><label for="editEndTime">End time (Asia/Kolkata)</label><input id="editEndTime" type="time" required value="${escapeHtml(endTime)}"></div>`,async()=>{
+          const subject=document.getElementById("editSubject").value.trim();
+          const batchId=document.getElementById("editBatch").value.trim();
+          const labId=document.getElementById("editLab").value.trim();
+          const sessionDate=document.getElementById("editSessionDate").value;
+          const startTime=document.getElementById("editStartTime").value;
+          const endTime=document.getElementById("editEndTime").value;
+          if(!subject||!batchId||!labId||!sessionDate||!startTime||!endTime)throw new Error("All session fields are required.");
+          const startAt=kolkataDate(sessionDate,startTime);
+          const endAt=kolkataDate(sessionDate,endTime);
+          if(startAt.toMillis()<=Date.now())throw new Error("Scheduled sessions must start in the future.");
+          if(endAt.toMillis()<=startAt.toMillis())throw new Error("End time must be after start time.");
+          if(endAt.toMillis()-startAt.toMillis()<5*60000)throw new Error("A lab session must be at least five minutes long.");
+          const batchName=document.getElementById("editBatch").selectedOptions[0]?.textContent||batchId;
+          const labName=document.getElementById("editLab").selectedOptions[0]?.textContent||labId;
+          await runTransaction(db,async(tx)=>{
+            const ref=doc(db,"lab_sessions",sessionId);
+            const live=await tx.get(ref);
+            if(!live.exists())throw new Error("Session not found.");
+            const current=live.data();
+            if(current.facultyUid!==auth.currentUser.uid||current.status!=="scheduled")throw new Error("This session cannot be edited.");
+            tx.update(ref,{
+              subject,batchId,labId,batchName,labName,sessionDate,startAt,endAt,
+              expiresAt:endAt,duration:Math.round((endAt.toMillis()-startAt.toMillis())/60000),
+              status:"scheduled",qrNonce:null,updatedAt:serverTimestamp()
+            });
+          });
+          toast("Scheduled session updated.");
+          await loadSessions();
+        });
+    }catch(error){toast(error.message||"Could not open the session editor.","error")}
   }
 
   function newSessionModal(){
@@ -310,7 +371,7 @@ async function start() {
       let sessionCode="";
       await runTransaction(db,async(tx)=>{
         for(let attempt=0;attempt<12;attempt++){
-          const code=String(Math.floor(10000000+Math.random()*90000000));
+          const code=createSessionCode();
           const codeRef=doc(db,"session_codes",code);
           const codeSnap=await tx.get(codeRef);
           if(!codeSnap.exists()){
@@ -357,7 +418,8 @@ async function start() {
       if(session.facultyUid!==auth.currentUser.uid)throw new Error("This session is not assigned to you.");
       if(session.status!=="active")throw new Error("Only active sessions can be ended.");
       const confirmed=await confirmAction(
-        `End ${session.subject||"Lab Session"} for batch ${session.batchId}?\n\nAre you sure you want to end this lab session?`
+        `End ${session.subject||"Lab Session"} for batch ${session.batchId}?\n\nAre you sure you want to end this lab session?`,
+        {title:"End lab session",confirmLabel:"End session",cancelLabel:"Keep active",destructive:true}
       );
       if(!confirmed)return;
       await finishSession(sessionId,"completed");
@@ -375,7 +437,10 @@ async function start() {
       if(!snap.exists())throw new Error("Session not found.");
       const row=snap.data();
       if(row.facultyUid!==auth.currentUser.uid)throw new Error("This session is not assigned to you.");
-      const confirmed=await confirmAction(`Cancel ${row.subject||"Lab Session"} for batch ${row.batchId}?`);
+      const confirmed=await confirmAction(
+        `Cancel ${row.subject||"Lab Session"} for batch ${row.batchId}?`,
+        {title:"Cancel lab session",confirmLabel:"Cancel session",cancelLabel:"Keep session",destructive:true}
+      );
       if(!confirmed)return;
       await finishSession(sessionId,"cancelled");
       toast("Lab session cancelled and active PC allocations released.");
@@ -445,7 +510,7 @@ async function start() {
   }
 
   async function attendanceView(){
-    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Attendance</h1><p>Take manual attendance or correct a status with a mandatory audit reason.</p></div><div class="d-flex gap-2"><button class="primary-action" id="manualAttendance">${icon("clipboard-plus")}<span>Manual entry</span></button><button class="primary-action" id="exportAttendance">${icon("download")}<span>Export CSV</span></button></div></div><div class="data-panel"><div class="table-toolbar"><div class="search-control">${icon("search")}<input id="attendanceSearch" placeholder="Search session or student..."></div></div><div id="attendanceData" class="empty-state">Loading attendance...</div></div>`;
+    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Attendance</h1><p>Take manual attendance or correct a status with a mandatory audit reason.</p></div><div class="d-flex gap-2"><button class="primary-action" id="manualAttendance">${icon("clipboard-plus")}<span>Manual entry</span></button><button class="primary-action" id="exportAttendance">${icon("download")}<span>Export CSV</span></button></div></div><div class="data-panel"><div class="table-toolbar"><div class="search-control">${icon("search")}<input id="attendanceSearch" aria-label="Search attendance by session or student" placeholder="Search session or student..."></div></div><div id="attendanceData" class="empty-state">Loading attendance...</div></div>`;
     document.getElementById("manualAttendance").addEventListener("click",manualAttendanceModal);
     document.getElementById("exportAttendance").addEventListener("click",async()=>{
       try{
@@ -648,7 +713,7 @@ async function start() {
   }
 
   function marksView(){
-    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Observation Marks</h1><p>Enter the 20-mark assessment for each student and session.</p></div><button class="primary-action" id="exportMarks">${icon("download")}<span>Export CSV</span></button></div><div class="data-panel"><div class="table-toolbar"><div class="search-control">${icon("search")}<input id="marksSearch" placeholder="Search student or session..."></div></div><div id="marksData" class="empty-state">Loading saved marks...</div><div class="p-3"><button class="primary-action" id="addMarks">${icon("plus")}<span>Enter marks</span></button></div></div>`;
+    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Observation Marks</h1><p>Enter the 20-mark assessment for each student and session.</p></div><button class="primary-action" id="exportMarks">${icon("download")}<span>Export CSV</span></button></div><div class="data-panel"><div class="table-toolbar"><div class="search-control">${icon("search")}<input id="marksSearch" aria-label="Search marks by student or session" placeholder="Search student or session..."></div></div><div id="marksData" class="empty-state">Loading saved marks...</div><div class="p-3"><button class="primary-action" id="addMarks">${icon("plus")}<span>Enter marks</span></button></div></div>`;
     document.getElementById("exportMarks").addEventListener("click",async()=>{
       try{
         const rows=await loadMarksReportRows(db,auth.currentUser.uid);
@@ -738,17 +803,17 @@ async function start() {
   }
 
   function reportsView(){
-    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Authorized Reports</h1><p>Export only assigned batch attendance and marks.</p></div></div><div class="stats-grid"><div class="stat-card"><strong>Attendance</strong><span>CSV export</span><button class="primary-action mt-3" id="attExport">${icon("download")}<span>Export</span></button></div><div class="stat-card"><strong>Marks</strong><span>CSV export</span><button class="primary-action mt-3" id="markExport">${icon("download")}<span>Export</span></button></div></div>`;
+    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Authorized Reports</h1><p>Search and export only your assigned batch attendance and marks.</p></div></div><div class="data-panel mb-3"><div class="table-toolbar"><div class="search-control">${icon("search")}<input id="reportSearch" aria-label="Search report rows by student, batch, session, date, or status" placeholder="Search student, batch, session, date..."></div></div></div><div class="stats-grid"><div class="stat-card"><strong>Attendance</strong><span>CSV export</span><button class="primary-action mt-3" id="attExport">${icon("download")}<span>Export</span></button></div><div class="stat-card"><strong>Marks</strong><span>CSV export</span><button class="primary-action mt-3" id="markExport">${icon("download")}<span>Export</span></button></div></div>`;
     document.getElementById("attExport").addEventListener("click",async()=>{
       try{
         const rows=await loadAttendanceReportRows(db,auth.currentUser.uid);
-        exportAttendance(rows);
+        exportAttendance(filterReportRows(rows,document.getElementById("reportSearch").value));
       }catch(error){toast(error.message||"Could not export attendance.","error");}
     });
     document.getElementById("markExport").addEventListener("click",async()=>{
       try{
         const rows=await loadMarksReportRows(db,auth.currentUser.uid);
-        exportMarks(rows);
+        exportMarks(filterReportRows(rows,document.getElementById("reportSearch").value));
       }catch(error){toast(error.message||"Could not export marks.","error");}
     });
   }

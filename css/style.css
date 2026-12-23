@@ -26,5 +26,7 @@ button,input,select,textarea{font:inherit}
 .password-toggle{position:absolute;right:10px;top:50%;transform:translateY(-50%);width:36px;height:36px;border:0;background:none;color:var(--muted)}.password-toggle svg{width:18px}
 .login-options{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin:6px 0 22px}.login-options label{display:flex;gap:8px;align-items:center}.link-button{border:0;background:none;color:var(--blue);font-weight:700}
 .login-button{height:52px;border-radius:12px;background:var(--blue);border:0;font-weight:800;box-shadow:0 10px 20px rgba(37,99,235,.18)}
-.checkin-card{width:min(480px,calc(100% - 32px));margin:12vh auto;text-align:center;padding:48px 32px;border-radius:24px;background:#fff;box-shadow:var(--shadow)}.checkin-card .brand-mark{margin:0 auto 20px}
+.checkin-card{width:min(480px,calc(100% - 24px));max-width:100%;margin:12vh auto;text-align:center;padding:48px 32px;border-radius:24px;background:#fff;box-shadow:var(--shadow);overflow-wrap:anywhere}.checkin-card .brand-mark{margin:0 auto 20px}
+#qrScanner{overflow:hidden}.checkin-card #qrScanner video,.checkin-card #qrScanner canvas{max-width:100%!important;width:100%!important;height:auto!important}
+@media (max-width:360px){.checkin-card{margin:24px auto;width:calc(100% - 16px);padding:32px 16px}.checkin-card h1{font-size:28px}.checkin-card #qrScanner{max-width:100%!important}}
 .alert{border:0;border-radius:10px;font-size:13px}.toast-container{position:fixed;right:18px;top:18px;z-index:10000}.toast{border:0;border-radius:12px;box-shadow:var(--shadow)}

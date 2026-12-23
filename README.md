@@ -7,7 +7,7 @@ Spark-plan Smart Lab Attendance & Marks Tracker built with HTML5, CSS3, Bootstra
 - Admin, faculty, and student role-based dashboards
 - Firebase Authentication with account activation checks
 - Firestore-backed student, faculty, batch, laboratory, PC, session, attendance, and marks records
-- Secure server-side QR token creation and attendance submission
+- Short-lived QR check-in validated by Firestore Security Rules
 - Manual attendance and mandatory faculty correction audit
 - PC allocation and student PC visibility
 - 20-mark observation assessment with range validation
@@ -53,7 +53,7 @@ firebase deploy --only firestore:rules,firestore:indexes
 
 ## 3. Initial role provisioning
 
-Admin and faculty accounts must be provisioned by an administrator. Create users in Firebase Authentication, then create the matching profile:
+Admin and faculty accounts must be provisioned by a trusted administrator. Create users in Firebase Authentication, then create the matching Firestore profile. The browser-only Admin screen cannot create Firebase Authentication accounts, and no service-account credentials belong in the client:
 
 - `users/{uid}`: `{ role: "admin", active: true, displayName, email }`
 - Admin accounts must be provisioned manually or through a future trusted admin workflow.
@@ -71,6 +71,8 @@ npm run serve
 Open `http://localhost:3000/login.html`.
 
 There is no Cloud Functions emulator or billing-dependent backend.
+
+Run the Firestore Security Rules regression tests against the isolated `demo-bvc-smart-solutions` Emulator project with `npm run test:rules`. These tests do not connect to production.
 
 ## 5. GitHub
 
@@ -106,19 +108,21 @@ The attendance document ID is `"{sessionId}_{studentUid}"`; this provides one at
 - Create the initial admin and faculty/student Authentication accounts in the Firebase Console. This is a trusted manual provisioning step because Spark has no privileged server-side account creation service.
 - Do not relax the rules.
 - Attendance QR status is not accepted from the student.
-- Token validity and batch membership are validated in `submitAttendance`.
+- QR tokens are generated in the Faculty browser. Only a SHA-256 token hash and expiry are stored in the Faculty-readable `session_secrets` collection; Students cannot read that collection or `session_codes`. Session documents expose no raw nonce. Firestore Rules compare a submitted token hash against the current secret hash and enforce batch membership, session status, expiry, identity, and duplicate prevention.
+- This Spark-plan design is not trusted server-side token issuance or anti-fraud verification. A QR link or screenshot is a bearer credential and can be shared with an enrolled student; successful check-in proves access to the current token, not physical presence. No client-only implementation can prevent screenshot sharing.
+- Stronger trusted issuance or anti-replay guarantees require a trusted backend (for example Cloud Functions or Cloud Run) to mint/consume signed short-lived tokens. That requires separate deployment and billing-plan review (Cloud Functions deployment generally requires Blaze; usage may incur charges). No paid service is enabled by this repository.
 - Duplicate attendance and session closure are enforced transactionally.
 - Faculty overrides require a reason and create an immutable audit record.
 - QR verification is performed by Firestore rules and transactions, but it is not trusted anti-fraud verification. A shared QR link or screenshot can be presented from a non-enrolled device if the user later authenticates as an enrolled student.
 
 ## 9. Live demo walkthrough
 
-1. Sign in as admin and create the initial batches, labs, PCs, faculty, and students.
+1. Provision the initial Admin and Faculty Auth accounts and profiles through the trusted setup process above. Create batches, labs, and PCs in the Admin dashboard; students can register against an active published batch.
 2. Sign in as faculty and start a lab session.
 3. The faculty receives a session-specific QR token.
 4. Sign in as an enrolled student and open the check-in link.
-5. Submit attendance; the server verifies role, account status, batch, session, token expiry, and duplicate state.
-6. Enter marks and allocate PCs.
+5. Submit attendance; Firestore Rules validate role, account status, batch, session, token hash/expiry, and duplicate state.
+6. Enter marks and allocate PCs. Session start/end transitions are reconciled when Faculty pages are used; Firestore Rules still reject check-ins after the configured end time. With no trusted scheduler on Spark, a session's stored status cannot be guaranteed to transition while every client is closed.
 7. Sign in as student to verify personal attendance, marks, and PC allocation.
 
 ## 10. Remaining deployment requirement

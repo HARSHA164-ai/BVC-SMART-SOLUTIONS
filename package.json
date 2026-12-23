@@ -2,10 +2,11 @@
   "name":"bvc-smart-solution",
   "version":"1.0.0",
   "private":true,
+  "type":"module",
   "scripts":{
     "serve":"npx serve -l 3000 .",
     "firebase:deploy":"firebase deploy --only firestore:rules,firestore:indexes",
-    "test":"node --check js/auth.js && node --check js/guards.js && node --check js/admin.js && node --check js/faculty.js && node --check js/student.js && node --check js/attendance.js && node --check js/qr-scanner.js && node --check js/public.js && node --check js/register.js",
+    "test":"node --check js/auth.js && node --check js/guards.js && node --check js/admin.js && node --check js/faculty.js && node --check js/student.js && node --check js/attendance.js && node --check js/qr-scanner.js && node --check js/public.js && node --check js/register.js && node --check js/dashboard.js && node --check js/reports.js && node --check js/utils.js && node --test tests/utils.test.mjs",
     "test:rules":"firebase emulators:exec --project demo-bvc-smart-solutions --only firestore \"node --test tests/firestore.rules.test.mjs\""
   },
   "devDependencies":{

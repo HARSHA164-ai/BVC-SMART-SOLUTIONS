@@ -10,6 +10,14 @@ export function csvEscape(value) {
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
+export function filterReportRows(rows, term) {
+  const search = String(term ?? "").trim().toLowerCase();
+  if (!search) return rows;
+  return rows.filter((row) => Object.values(row).some((value) =>
+    String(value ?? "").toLowerCase().includes(search)
+  ));
+}
+
 export function createQrToken() {
   const bytes = new Uint8Array(32);
   globalThis.crypto.getRandomValues(bytes);
@@ -59,7 +67,7 @@ export function trapDialogFocus(backdrop, onEscape) {
 }
 
 export function downloadCsv(filename, headers, rows) {
-  const content = [headers, ...rows].map((row) => row.map(csvEscape).join(",")).join("\r\n");
+  const content = buildCsvContent(headers, rows);
   const blob = new Blob(["\uFEFF" + content], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -72,6 +80,10 @@ export function downloadCsv(filename, headers, rows) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export function buildCsvContent(headers, rows) {
+  return [headers, ...rows].map((row) => row.map(csvEscape).join(",")).join("\r\n");
+}
+
 export function toast(message, type = "success") {
   const container = document.getElementById("toastContainer");
   if (!container) return;
@@ -82,11 +94,15 @@ export function toast(message, type = "success") {
   setTimeout(() => item.remove(), 4200);
 }
 
-export function confirmAction(message) {
+export function confirmAction(message, options = {}) {
+  const title = String(options.title || "Confirm action");
+  const confirmLabel = String(options.confirmLabel || "Confirm");
+  const cancelLabel = String(options.cancelLabel || "Cancel");
+  const destructive = options.destructive !== false;
   return new Promise((resolve) => {
     const backdrop = document.createElement("div");
     backdrop.className = "modal-backdrop-custom";
-    backdrop.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirmTitle"><div class="d-flex align-items-center gap-3 mb-3"><span class="stat-icon" style="color:var(--danger)">${icon("triangle-alert")}</span><h2 id="confirmTitle" class="mb-0">Confirm action</h2></div><p>${escapeHtml(message)}</p><div class="modal-actions"><button class="secondary-action" id="confirmCancel">Cancel</button><button class="primary-action" id="confirmAccept" style="background:var(--danger);border-color:var(--danger)"><span>End Session</span></button></div></div>`;
+    backdrop.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirmTitle"><div class="d-flex align-items-center gap-3 mb-3"><span class="stat-icon" style="color:${destructive ? "var(--danger)" : "var(--primary)"}">${icon("triangle-alert")}</span><h2 id="confirmTitle" class="mb-0">${escapeHtml(title)}</h2></div><p>${escapeHtml(message)}</p><div class="modal-actions"><button class="secondary-action" id="confirmCancel">${escapeHtml(cancelLabel)}</button><button class="primary-action" id="confirmAccept" style="${destructive ? "background:var(--danger);border-color:var(--danger)" : ""}"><span>${escapeHtml(confirmLabel)}</span></button></div></div>`;
     document.body.appendChild(backdrop);
     let stopFocusTrap;
     const close = (value) => {

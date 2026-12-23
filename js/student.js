@@ -19,6 +19,7 @@ async function start(){
   const sections=[
     {id:"overview",label:"Dashboard",icon:"layout-dashboard",render:overview},
     {id:"attendance",label:"My Attendance",icon:"clipboard-check",render:attendanceView},
+    {id:"sessions",label:"Lab Sessions",icon:"calendar-days",render:sessionsView},
     {id:"marks",label:"My Marks",icon:"badge-check",render:marksView},
     {id:"pc",label:"My PC",icon:"monitor",render:pcView},
     {id:"profile",label:"Profile",icon:"user",render:profileView}
@@ -28,6 +29,7 @@ async function start(){
 
   async function overview(){
     let attendance=[],marks=[];
+    let dashboardError;
     try{
       [attendance,marks]=await Promise.all([
         getDocs(query(collection(db,"attendance"),where("studentUid","==",auth.currentUser.uid))),
@@ -36,16 +38,43 @@ async function start(){
     }catch(error){
       console.error("Could not load student dashboard records.",error);
       toast("Some dashboard records could not be loaded. Please refresh.","warning");
+      dashboardError=error;
     }
-    const records=attendance.docs?attendance.docs.map(d=>d.data()):[];
+    if(dashboardError){
+      document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Welcome, ${escapeHtml(profile.displayName||"Student")}</h1><p>Track your laboratory attendance and performance.</p></div></div><div class="empty-state"><strong>Dashboard data unavailable</strong><span>${escapeHtml(dashboardError.message||"Refresh the page or contact your administrator.")}</span></div>`;
+      return;
+    }
+    const records=attendance.docs.map(d=>d.data());
     const present=records.filter(r=>r.status==="present").length;
     const percent=records.length?Math.round(present/records.length*100):0;
-    const markRows=marks.docs?marks.docs.map(d=>d.data()).sort((left,right)=>{
+    const markRows=marks.docs.map(d=>d.data()).sort((left,right)=>{
       const millis=(value)=>value?.toMillis?.()||0;
       return millis(right.updatedAt||right.createdAt)-millis(left.updatedAt||left.createdAt);
-    }):[];
+    });
     document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Welcome, ${escapeHtml(profile.displayName||"Student")}</h1><p>Track your laboratory attendance and performance.</p></div><button class="primary-action" id="scanQr">${icon("scan-line")}<span>Scan QR</span></button></div><div class="stats-grid">${statCard("Attendance",`${percent}%`,"pie-chart",percent<75?"Warning":"Snapshot")}${statCard("Total Sessions",records.length,"calendar-days","Records")}${statCard("Present",present,"clipboard-check","Records")}${statCard("Latest Marks",markRows.length?`${markRows[0].total}/20`:"—","badge-check","Latest")}</div>${percent<75&&records.length?`<div class="alert alert-warning" style="border-radius:12px">Your attendance is below the 75% warning threshold.</div>`:""}<div class="dashboard-grid"><section class="panel"><div class="panel-header"><h2>Attendance trend</h2></div><div class="empty-state"><strong>${records.length?"Personal attendance summary":"Awaiting attendance data"}</strong><span>${records.length?`${present} present across ${records.length} recorded sessions.`:"No attendance has been recorded yet."}</span></div></section><section class="panel"><div class="panel-header"><h2>Recent performance</h2></div><div class="empty-state"><strong>${markRows.length?"Latest assessment available":"No marks recorded"}</strong><span>${markRows.length?`Your latest result is ${markRows[0].total}/20.`:"Marks will appear after faculty evaluation."}</span></div></section></div>`;
     document.getElementById("scanQr").addEventListener("click",()=>{toast("Open the camera-enabled QR page for a session check-in.","warning");location.href="checkin.html"});
+  }
+
+  async function sessionsView(){
+    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>My Lab Sessions</h1><p>Sessions available for your registered batch.</p></div></div><div class="data-panel"><div id="studentSessions" class="empty-state">Loading sessions...</div></div>`;
+    try{
+      const batchId=profile.batchId||profile.studentProfile?.batchId||"";
+      if(!batchId){
+        document.getElementById("studentSessions").innerHTML=`${icon("calendar-x")}<strong>No batch assigned</strong><span>Ask an administrator to assign your batch.</span>`;
+        return;
+      }
+      const snap=await getDocs(query(collection(db,"lab_sessions"),where("batchId","==",batchId)));
+      const target=document.getElementById("studentSessions");
+      if(snap.empty){target.innerHTML=`${icon("calendar-x")}<strong>No lab sessions</strong><span>No sessions are available for your batch.</span>`;return}
+      const rows=snap.docs.map(d=>({id:d.id,...d.data()})).sort((left,right)=>{
+        const millis=(value)=>value?.toMillis?.()||0;
+        return millis(right.startAt)-millis(left.startAt);
+      });
+      target.className="table-responsive";
+      target.innerHTML=`<table class="data-table"><thead><tr><th>Session</th><th>Code</th><th>Date</th><th>Status</th></tr></thead><tbody>${rows.map(row=>`<tr><td><strong>${escapeHtml(row.subject||row.title||"Lab Session")}</strong></td><td><code>${escapeHtml(row.sessionCode||"—")}</code></td><td>${escapeHtml(row.sessionDate||"—")}</td><td><span class="status-pill ${row.status==="active"?"status-active":row.status==="completed"?"status-completed":row.status==="cancelled"?"status-cancelled":"status-scheduled"}">${escapeHtml(row.status||"scheduled")}</span></td></tr>`).join("")}</tbody></table>`;
+    }catch(error){
+      document.getElementById("studentSessions").innerHTML=`<strong>Unable to load lab sessions</strong><span>${escapeHtml(error.message||"Check your batch assignment and try again.")}</span>`;
+    }
   }
 
   async function attendanceView(){

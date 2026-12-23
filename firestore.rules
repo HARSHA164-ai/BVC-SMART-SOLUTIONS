@@ -102,12 +102,30 @@ service cloud.firestore {
         && get(path).data.batchId == batchId;
     }
 
+    function studentBatchMatchesAfter(uid, batchId) {
+      return batchId is string
+        && exists(/databases/$(database)/documents/batches/$(batchId))
+        && existsAfter(userPath(uid))
+        && getAfter(userPath(uid)).data.batchId == batchId
+        && existsAfter(studentPath(uid))
+        && getAfter(studentPath(uid)).data.batchId == batchId;
+    }
+
     function roleProfileExistsAfter(uid, newRole) {
       return newRole == 'admin'
         || (newRole == 'student'
           && (exists(studentPath(uid)) || existsAfter(studentPath(uid))))
         || (newRole == 'faculty'
-          && (exists(facultyPath(uid)) || existsAfter(facultyPath(uid))));
+          && (exists(facultyPath(uid)) || existsAfter(facultyPath(uid)))
+          && (
+            !existsAfter(facultyPath(uid))
+            || (
+              getAfter(facultyPath(uid)).data.keys().hasAny(['assignedBatchIds'])
+              && getAfter(facultyPath(uid)).data.assignedBatchIds is list
+              && getAfter(facultyPath(uid)).data.keys().hasAny(['assignedLabIds'])
+              && getAfter(facultyPath(uid)).data.assignedLabIds is list
+            )
+          ));
     }
 
     function validStudentUserRegistration(uid) {
@@ -337,11 +355,45 @@ service cloud.firestore {
         && changed.hasOnly([
           'status', 'startedAt', 'endedAt', 'endedBy', 'cancelledAt',
           'cancelledBy', 'expiresAt', 'qrNonce', 'updatedAt',
-          'activeAllocationCount'
+          'activeAllocationCount', 'subject', 'batchId', 'labId',
+          'batchName', 'labName', 'sessionDate', 'startAt', 'endAt',
+          'duration'
         ])
         && next.updatedAt == request.time
         && (canActivate || canRefresh || canComplete || canExpireScheduled
-          || canCancel || canAllocate || canInitializeAllocationCount);
+          || canCancel || canAllocate || canInitializeAllocationCount
+          || validFacultyScheduledEdit(sessionId));
+    }
+
+    function validFacultyScheduledEdit(sessionId) {
+      let old = resource.data;
+      let next = request.resource.data;
+      return old.status == 'scheduled'
+        && next.status == 'scheduled'
+        && next.subject is string
+        && next.subject.size() > 0
+        && next.subject.size() <= 120
+        && next.batchId is string
+        && exists(/databases/$(database)/documents/batches/$(next.batchId))
+        && assignedBatch(next.batchId)
+        && next.labId is string
+        && exists(/databases/$(database)/documents/labs/$(next.labId))
+        && assignedLab(next.labId)
+        && next.startAt is timestamp
+        && next.endAt is timestamp
+        && next.startAt > request.time
+        && next.endAt > next.startAt
+        && next.duration is number
+        && next.duration >= 5
+        && next.expiresAt == next.endAt
+        && next.qrNonce == null
+        && next.sessionCode == old.sessionCode
+        && next.sessionDate is string
+        && next.diff(old).affectedKeys().hasOnly([
+          'subject', 'batchId', 'labId', 'batchName', 'labName',
+          'sessionDate', 'startAt', 'endAt', 'expiresAt', 'duration',
+          'status', 'qrNonce', 'updatedAt'
+        ]);
     }
 
     function validPcAllocationPair(sessionId, pcId, studentUid, facultyUid) {
@@ -461,7 +513,10 @@ service cloud.firestore {
         && request.resource.data.facultyUid == resource.data.facultyUid
         && request.resource.data.source == resource.data.source
         && request.resource.data.recordedAt == resource.data.recordedAt
-        && request.resource.data.tokenHash == resource.data.tokenHash;
+        && request.resource.data.keys().hasAny(['tokenHash'])
+           == resource.data.keys().hasAny(['tokenHash'])
+        && (!resource.data.keys().hasAny(['tokenHash'])
+          || request.resource.data.tokenHash == resource.data.tokenHash);
     }
 
     function validAttendanceAuditAfter(attendanceId) {
@@ -559,12 +614,7 @@ service cloud.firestore {
         && getAfter(historyPath).data.marksId == markId
         && getAfter(historyPath).data.facultyUid == request.auth.uid
         && getAfter(historyPath).data.previousMarks == resource.data
-        && getAfter(historyPath).data.updatedMarks.labPreparation == request.resource.data.labPreparation
-        && getAfter(historyPath).data.updatedMarks.practicalExecution == request.resource.data.practicalExecution
-        && getAfter(historyPath).data.updatedMarks.code == request.resource.data.code
-        && getAfter(historyPath).data.updatedMarks.record == request.resource.data.record
-        && getAfter(historyPath).data.updatedMarks.viva == request.resource.data.viva
-        && getAfter(historyPath).data.updatedMarks.total == request.resource.data.total
+        && getAfter(historyPath).data.updatedMarks == request.resource.data
         && getAfter(historyPath).data.timestamp == request.time;
     }
 
@@ -587,21 +637,16 @@ service cloud.firestore {
         && data.previousMarks == get(marksPath).data
         && existsAfter(marksPath)
         && getAfter(marksPath).data.historyId == historyId
-        && getAfter(marksPath).data.sessionId == get(marksPath).data.sessionId
-        && getAfter(marksPath).data.studentUid == get(marksPath).data.studentUid
-        && getAfter(marksPath).data.labPreparation == data.updatedMarks.labPreparation
-        && getAfter(marksPath).data.practicalExecution == data.updatedMarks.practicalExecution
-        && getAfter(marksPath).data.code == data.updatedMarks.code
-        && getAfter(marksPath).data.record == data.updatedMarks.record
-        && getAfter(marksPath).data.viva == data.updatedMarks.viva
-        && getAfter(marksPath).data.total == data.updatedMarks.total;
+        && data.updatedMarks == getAfter(marksPath).data;
     }
 
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow create: if (isAdmin()
           && request.resource.data.role in ['admin', 'faculty', 'student']
-          && roleProfileExistsAfter(uid, request.resource.data.role))
+          && roleProfileExistsAfter(uid, request.resource.data.role)
+          && (request.resource.data.role != 'student'
+            || studentBatchMatchesAfter(uid, request.resource.data.batchId)))
         || validStudentUserRegistration(uid);
       allow update: if isAdmin()
         && request.resource.data.role in ['admin', 'faculty', 'student']
@@ -616,6 +661,14 @@ service cloud.firestore {
             request.resource.data.role == resource.data.role
             && request.resource.data.active == resource.data.active
           )
+        )
+        && (
+          request.resource.data.role != 'student'
+          || (
+            request.resource.data.role == resource.data.role
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['batchId'])
+          )
+          || studentBatchMatchesAfter(uid, request.resource.data.batchId)
         );
       allow delete: if isAdmin() && request.auth.uid != uid;
     }
@@ -625,7 +678,11 @@ service cloud.firestore {
         || (isStudent() && request.auth.uid == uid)
         || (isFaculty() && assignedBatch(resource.data.batchId));
       allow create: if isAdmin() || validStudentProfileRegistration(uid);
-      allow update: if isAdmin();
+      allow update: if isAdmin()
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['batchId'])
+          || studentBatchMatchesAfter(uid, request.resource.data.batchId)
+        );
       allow delete: if isAdmin();
     }
 
@@ -634,14 +691,15 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.keys().hasAll(['uid', 'studentId', 'createdAt'])
         && request.resource.data.keys().hasOnly(['uid', 'studentId', 'createdAt'])
-        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.uid is string
+        && (request.resource.data.uid == request.auth.uid || isAdmin())
         && request.resource.data.studentId == studentId
         && studentId.matches('^[A-Z0-9-]{3,32}$')
         && request.resource.data.createdAt == request.time
-        && existsAfter(userPath(request.auth.uid))
-        && getAfter(userPath(request.auth.uid)).data.role == 'student'
-        && existsAfter(studentPath(request.auth.uid))
-        && getAfter(studentPath(request.auth.uid)).data.studentId == studentId;
+        && existsAfter(userPath(request.resource.data.uid))
+        && getAfter(userPath(request.resource.data.uid)).data.role == 'student'
+        && existsAfter(studentPath(request.resource.data.uid))
+        && getAfter(studentPath(request.resource.data.uid)).data.studentId == studentId;
       allow update: if false;
       allow delete: if isAdmin();
     }

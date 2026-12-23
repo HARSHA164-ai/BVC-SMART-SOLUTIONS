@@ -1,6 +1,6 @@
 import { requireRole } from "./guards.js";
 import { renderShell, statCard } from "./dashboard.js";
-import { escapeHtml, icon, toast, confirmAction, formatDate, trapDialogFocus } from "./utils.js";
+import { escapeHtml, icon, toast, confirmAction, filterReportRows, formatDate, trapDialogFocus } from "./utils.js";
 import { exportAttendance, exportMarks, loadAttendanceReportRows, loadMarksReportRows } from "./reports.js";
 import { collection, getCountFromServer, getDocs, addDoc, updateDoc, doc, serverTimestamp, query, orderBy, limit, writeBatch, Timestamp, where } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
@@ -59,15 +59,16 @@ async function start() {
       try{
         const snap=await getDocs(query(collection(db,name),orderBy(field,"desc"),limit(5)));
         return snap.docs.map((item)=>({type:label,id:item.id,...item.data()}));
-      }catch(error){console.error(`Unable to load recent ${name}.`,error);return []}
+      }catch(error){console.error(`Unable to load recent ${name}.`,error);return null}
     }));
-    recentRecords=recentResults.flat().sort((a,b)=>{
+    const recentActivityAvailable=recentResults.every((result)=>result!==null);
+    recentRecords=recentResults.flatMap((result)=>result||[]).sort((a,b)=>{
       const date=(value)=>value?.toMillis?.()||0;
       return date(b.createdAt||b.recordedAt||b.updatedAt)-date(a.createdAt||a.recordedAt||a.updatedAt);
     }).slice(0,5);
     const attendanceCounts={present:0,absent:0,late:0,excused:0};
     attendanceRows?.forEach((row)=>{if(Object.prototype.hasOwnProperty.call(attendanceCounts,row.status))attendanceCounts[row.status]++});
-    const recentActivity=recentRecords.length?`<ul class="activity-list">${recentRecords.map((row)=>{
+    const recentActivity=!recentActivityAvailable?`<div class="empty-state"><strong>Recent activity unavailable</strong><span>Check Firestore access and refresh to retry.</span></div>`:recentRecords.length?`<ul class="activity-list">${recentRecords.map((row)=>{
       const title=row.type==="Session"?row.subject||row.sessionCode||"Lab session":row.type==="Attendance"?`${row.studentName||row.studentId||"Student"} — ${row.status||"recorded"}`:`Marks updated for ${row.studentUid||"student"}`;
       const date=row.createdAt||row.recordedAt||row.updatedAt;
       return `<li><span class="activity-dot"></span><div><strong>${escapeHtml(title)}</strong><small>${escapeHtml(row.type)} · ${escapeHtml(formatDate(date))}</small></div></li>`;
@@ -96,8 +97,19 @@ async function start() {
 
   async function collectionView(collectionName, singular) {
     const main = document.getElementById("mainContent");
-    main.innerHTML = `<div class="page-heading"><div><h1>${singular} Management</h1><p>Create and manage ${singular.toLowerCase()} records.</p></div><button class="primary-action" id="addRecord">${icon("plus")}<span>Add ${singular}</span></button></div><div class="data-panel"><div class="table-toolbar"><div class="search-control">${icon("search")}<input id="tableSearch" placeholder="Search ${singular.toLowerCase()}s..."></div></div><div id="tableData" class="empty-state">Loading records...</div></div>`;
-    document.getElementById("addRecord").addEventListener("click", () => openRecordModal(collectionName,singular));
+    const linkedUserProfiles=["students","faculty"].includes(collectionName);
+    const actionId=linkedUserProfiles?"manageUsers":"addRecord";
+    const actionLabel=linkedUserProfiles?"Manage Users":`Add ${singular}`;
+    const actionIcon=linkedUserProfiles?"users":"plus";
+    const description=linkedUserProfiles
+      ?"Manage linked profiles and assignments in User Management. Firebase Auth accounts must be provisioned by a trusted administrator."
+      :`Create and manage ${singular.toLowerCase()} records.`;
+    main.innerHTML = `<div class="page-heading"><div><h1>${singular} Management</h1><p>${description}</p></div><button class="primary-action" id="${actionId}">${icon(actionIcon)}<span>${actionLabel}</span></button></div><div class="data-panel"><div class="table-toolbar"><div class="search-control">${icon("search")}<input id="tableSearch" aria-label="Search ${singular.toLowerCase()} records" placeholder="Search ${singular.toLowerCase()}s..."></div></div><div id="tableData" class="empty-state">Loading records...</div></div>`;
+    if(linkedUserProfiles){
+      document.getElementById("manageUsers").addEventListener("click",()=>document.querySelector('.nav-link-app[data-section="users"]')?.click());
+    }else{
+      document.getElementById("addRecord").addEventListener("click", () => openRecordModal(collectionName,singular));
+    }
     await loadTable(collectionName,singular);
   }
 
@@ -112,8 +124,9 @@ async function start() {
       }
       const rows = snap.docs.map((item) => ({ id:item.id, ...item.data() }));
       target.className = "table-responsive";
-      target.innerHTML = `<table class="data-table"><thead><tr><th>Name / ID</th><th>Details</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map((row) => `<tr><td><strong>${escapeHtml(row.name || row.displayName || row.pcNumber || row.subject || row.id)}</strong>${collectionName==="batches"?`<br><small>ID: ${escapeHtml(row.id)}</small>`:""}</td><td>${escapeHtml(row.email || row.sessionCode || row.code || row.location || row.status || "—")}</td><td><span class="status-pill ${row.active === false || row.status==="completed" || row.status==="cancelled" ? "status-inactive" : "status-active"}">${escapeHtml(row.status || (row.active === false ? "Inactive" : "Active"))}</span></td><td>${collectionName==="lab_sessions"?`<span class="text-muted">Managed by Faculty</span>`:`<button class="module-tab edit-row" data-id="${row.id}">${icon("pencil")}<span>Edit</span></button>${collectionName==="batches"?`<button class="module-tab copy-batch-id" data-id="${escapeHtml(row.id)}" aria-label="Copy batch ID">${icon("copy")}<span>Copy ID</span></button>`:""}`}</td></tr>`).join("")}</tbody></table>`;
+      target.innerHTML = `<table class="data-table"><thead><tr><th>Name / ID</th><th>Details</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map((row) => `<tr><td><strong>${escapeHtml(row.name || row.displayName || row.pcNumber || row.subject || row.id)}</strong>${collectionName==="batches"?`<br><small>ID: ${escapeHtml(row.id)}</small>`:""}</td><td>${escapeHtml(row.email || row.sessionCode || row.code || row.location || row.status || "—")}</td><td><span class="status-pill ${row.active === false || row.status==="completed" || row.status==="cancelled" ? "status-inactive" : "status-active"}">${escapeHtml(row.status || (row.active === false ? "Inactive" : "Active"))}</span></td><td>${collectionName==="lab_sessions"?`<span class="text-muted">Managed by Faculty</span>`:["students","faculty"].includes(collectionName)?`<button class="module-tab manage-linked-user">${icon("users")}<span>Manage</span></button>`:`<button class="module-tab edit-row" data-id="${row.id}">${icon("pencil")}<span>Edit</span></button>${collectionName==="batches"?`<button class="module-tab copy-batch-id" data-id="${escapeHtml(row.id)}" aria-label="Copy batch ID">${icon("copy")}<span>Copy ID</span></button>`:""}`}</td></tr>`).join("")}</tbody></table>`;
       target.querySelectorAll(".edit-row").forEach((button, index) => button.addEventListener("click", () => openRecordModal(collectionName,singular,rows[index].id,rows[index])));
+      target.querySelectorAll(".manage-linked-user").forEach((button) => button.addEventListener("click",()=>document.querySelector('.nav-link-app[data-section="users"]')?.click()));
       target.querySelectorAll(".copy-batch-id").forEach((button) => button.addEventListener("click", async () => {
         try {
           await navigator.clipboard.writeText(button.dataset.id);
@@ -226,7 +239,7 @@ async function start() {
       <div class="stats-grid" id="userStats"><div class="stat-card"><strong>—</strong><span>Loading users</span></div></div>
       <div class="data-panel user-management-panel">
       <div class="table-toolbar user-management-toolbar">
-          <div class="search-control">${icon("search")}<input id="userSearch" placeholder="Search name or email..."></div>
+          <div class="search-control">${icon("search")}<input id="userSearch" aria-label="Search users by name or email" placeholder="Search name or email..."></div>
         <div class="user-filter-controls">
             <select id="roleFilter" class="form-select form-select-sm" aria-label="Filter by role"><option value="">All roles</option><option value="student">Student</option><option value="faculty">Faculty</option><option value="admin">Admin</option></select>
             <select id="statusFilter" class="form-select form-select-sm" aria-label="Filter by status"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
@@ -251,7 +264,9 @@ async function start() {
       const facultyMap=new Map(facultySnap.docs.map(d=>[d.id,{id:d.id,...d.data()}]));
       const rows=userSnap.docs.map(d=>({
         id:d.id,...d.data(),
-        profile: d.data().role==="faculty"?facultyMap.get(d.id):studentMap.get(d.id)
+        profile: d.data().role==="faculty"
+          ?facultyMap.get(d.id)
+          :d.data().role==="student"?studentMap.get(d.id):undefined
       }));
       const counts={
         total:rows.length,
@@ -262,12 +277,12 @@ async function start() {
         inactive:rows.filter(r=>r.active===false).length
       };
       document.getElementById("userStats").innerHTML=
-        statCard("Total Users",counts.total,"users","Live")+
-        statCard("Students",counts.student,"graduation-cap","Live")+
-        statCard("Faculty",counts.faculty,"presentation","Live")+
-        statCard("Admins",counts.admin,"shield-check","Live")+
-        statCard("Active",counts.active,"circle-check","Live")+
-        statCard("Inactive",counts.inactive,"circle-slash","Live");
+        statCard("Total Users",counts.total,"users","Snapshot")+
+        statCard("Students",counts.student,"graduation-cap","Snapshot")+
+        statCard("Faculty",counts.faculty,"presentation","Snapshot")+
+        statCard("Admins",counts.admin,"shield-check","Snapshot")+
+        statCard("Active",counts.active,"circle-check","Snapshot")+
+        statCard("Inactive",counts.inactive,"circle-slash","Snapshot");
 
       const departments=[...new Set(rows.map(r=>r.profile?.department||r.department).filter(Boolean))].sort();
       document.getElementById("departmentFilter").insertAdjacentHTML("beforeend",departments.map(d=>`<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join(""));
@@ -336,15 +351,26 @@ async function start() {
   async function editUser(row) {
     const p=row.profile||{};
     let assignments="";
+    let studentBatches=[];
     if(row.role==="faculty"){
       const [batchSnap,labSnap]=await Promise.all([getDocs(collection(db,"batches")),getDocs(collection(db,"labs"))]);
       const assignedBatches=p.assignedBatchIds||p.assignedBatches||[];
       const assignedLabs=p.assignedLabIds||p.assignedLabs||[];
       assignments=`<div class="full"><label for="assignedBatchIds">Assigned batches</label><select id="assignedBatchIds" multiple size="4" aria-describedby="assignmentHelp">${batchSnap.docs.map(d=>`<option value="${escapeHtml(d.id)}" ${assignedBatches.includes(d.id)?"selected":""}>${escapeHtml(d.data().name||d.id)}</option>`).join("")}</select></div><div class="full"><label for="assignedLabIds">Assigned laboratories</label><select id="assignedLabIds" multiple size="4" aria-describedby="assignmentHelp">${labSnap.docs.map(d=>`<option value="${escapeHtml(d.id)}" ${assignedLabs.includes(d.id)?"selected":""}>${escapeHtml(d.data().name||d.data().labNumber||d.id)}</option>`).join("")}</select><small id="assignmentHelp">Hold Ctrl (Windows) or Command (Mac) to select multiple items.</small></div>`;
     }
-    openModal("Edit User",`<div><label>Full name</label><input id="editName" value="${escapeHtml(row.displayName||p.name||"")}" maxlength="100"></div><div><label>Department</label><input id="editDepartment" value="${escapeHtml(p.department||row.department||"")}" maxlength="100"></div><div><label>Student / Faculty ID</label><input id="editCode" value="${escapeHtml(p.studentId||p.facultyId||p.staffId||"")}" maxlength="80"></div><div><label>Batch</label><input id="editBatch" value="${escapeHtml(p.batchId||row.batchId||"")}" maxlength="80"></div>${assignments}<div class="full"><label>Phone number</label><input id="editPhone" value="${escapeHtml(p.phone||row.phone||"")}" maxlength="30"></div><div class="full"><span class="alert alert-warning d-block">Email changes require Firebase Authentication reauthentication or an Administrator SDK. The email in this form is read-only.</span><input value="${escapeHtml(row.email||p.email||"")}" readonly aria-label="Email address"></div>`,async()=>{
-      const name=document.getElementById("editName").value.trim(),department=document.getElementById("editDepartment").value.trim(),code=document.getElementById("editCode").value.trim(),batch=document.getElementById("editBatch").value.trim(),phone=document.getElementById("editPhone").value.trim();
+    if(row.role==="student"){
+      const batchSnap=await getDocs(collection(db,"batches"));
+      studentBatches=batchSnap.docs.map(d=>({id:d.id,name:d.data().name||d.id}));
+    }
+    const batchField=row.role==="student"
+      ?`<div><label for="editBatch">Batch</label><select id="editBatch" required><option value="">Select batch</option>${studentBatches.map(batch=>`<option value="${escapeHtml(batch.id)}" ${batch.id===(p.batchId||row.batchId)?"selected":""}>${escapeHtml(batch.name)}</option>`).join("")}</select></div>`
+      :`<div><label for="editBatch">Batch</label><input id="editBatch" value="${escapeHtml(p.batchId||row.batchId||"")}" maxlength="80"></div>`;
+    openModal("Edit User",`<div><label>Full name</label><input id="editName" value="${escapeHtml(row.displayName||p.name||"")}" maxlength="100"></div><div><label>Department</label><input id="editDepartment" value="${escapeHtml(p.department||row.department||"")}" maxlength="100"></div><div><label>Student / Faculty ID</label><input id="editCode" value="${escapeHtml(p.studentId||p.facultyId||p.staffId||"")}" maxlength="80"></div>${batchField}${assignments}<div class="full"><label>Phone number</label><input id="editPhone" value="${escapeHtml(p.phone||row.phone||"")}" maxlength="30"></div><div class="full"><span class="alert alert-warning d-block">Email changes require Firebase Authentication reauthentication or an Administrator SDK. The email in this form is read-only.</span><input value="${escapeHtml(row.email||p.email||"")}" readonly aria-label="Email address"></div>`,async()=>{
+      const name=document.getElementById("editName").value.trim(),department=document.getElementById("editDepartment").value.trim(),rawCode=document.getElementById("editCode").value.trim(),batch=document.getElementById("editBatch").value.trim(),phone=document.getElementById("editPhone").value.trim();
       if(!name)throw new Error("Full name is required.");
+      const code=row.role==="student"?rawCode.toUpperCase():rawCode;
+      if(row.role==="student"&&!/^[A-Z0-9-]{3,32}$/.test(code))throw new Error("Student ID must contain 3–32 letters, numbers, or hyphens.");
+      if(row.role==="student"&&!studentBatches.some(item=>item.id===batch))throw new Error("Choose an existing batch.");
       const userBatch=writeBatch(db);
       userBatch.update(doc(db,"users",row.id),{displayName:name,department:department||null,batchId:batch||null,phone:phone||null,updatedAt:serverTimestamp()});
       const profileCollection=row.role==="faculty"?"faculty":row.role==="student"?"students":null;
@@ -356,6 +382,11 @@ async function start() {
           profilePayload.assignedLabIds=[...document.getElementById("assignedLabIds").selectedOptions].map(option=>option.value);
         }
         userBatch.set(doc(db,profileCollection,row.id),{...profilePayload,active:row.active!==false,createdAt:p.createdAt||serverTimestamp()},{merge:true});
+        if(row.role==="student"&&code!==p.studentId){
+          userBatch.set(doc(db,"student_registration_ids",code),{
+            uid:row.id,studentId:code,createdAt:serverTimestamp()
+          });
+        }
       }
       await userBatch.commit();
       toast("User updated successfully.");
@@ -363,9 +394,16 @@ async function start() {
     });
   }
 
-  function changeUserRole(row) {
+  async function changeUserRole(row) {
     if(row.id===auth.currentUser.uid){toast("You cannot change your own role.","error");return;}
-    openModal("Change Role",`<div class="full"><label>Current role</label><input value="${escapeHtml(row.role||"—")}" readonly></div><div class="full"><label>New role</label><select id="newRole"><option value="student" ${row.role==="student"?"selected":""}>Student</option><option value="faculty" ${row.role==="faculty"?"selected":""}>Faculty</option><option value="admin" ${row.role==="admin"?"selected":""}>Admin</option></select></div>`,async()=>{
+    const p=row.profile||{};
+    const batchSnap=await getDocs(collection(db,"batches"));
+    const labSnap=await getDocs(collection(db,"labs"));
+    const batches=batchSnap.docs.map(d=>({id:d.id,name:d.data().name||d.id}));
+    const labs=labSnap.docs.map(d=>({id:d.id,name:d.data().name||d.data().labNumber||d.id}));
+    const studentBatchField=`<div class="full"><label for="roleStudentBatch">Student batch</label><select id="roleStudentBatch" required><option value="">Select batch</option>${batches.map(batch=>`<option value="${escapeHtml(batch.id)}" ${(p.batchId||row.batchId||"")===batch.id?"selected":""}>${escapeHtml(batch.name)}</option>`).join("")}</select></div>`;
+    const facultyAssignmentField=`<div><label for="roleFacultyBatches">Assigned batches</label><select id="roleFacultyBatches" multiple size="4">${batches.map(batch=>`<option value="${escapeHtml(batch.id)}" ${(p.assignedBatchIds||p.assignedBatches||[]).includes(batch.id)?"selected":""}>${escapeHtml(batch.name)}</option>`).join("")}</select></div><div><label for="roleFacultyLabs">Assigned laboratories</label><select id="roleFacultyLabs" multiple size="4">${labs.map(lab=>`<option value="${escapeHtml(lab.id)}" ${(p.assignedLabIds||p.assignedLabs||[]).includes(lab.id)?"selected":""}>${escapeHtml(lab.name)}</option>`).join("")}</select></div>`;
+    openModal("Change Role",`<div class="full"><label>Current role</label><input value="${escapeHtml(row.role||"—")}" readonly></div><div class="full"><label>New role</label><select id="newRole"><option value="student" ${row.role==="student"?"selected":""}>Student</option><option value="faculty" ${row.role==="faculty"?"selected":""}>Faculty</option><option value="admin" ${row.role==="admin"?"selected":""}>Admin</option></select></div><div id="roleProfileFields">${row.role==="student"?studentBatchField:""}</div>`,async()=>{
       const role=document.getElementById("newRole").value;
       if(!["student","faculty","admin"].includes(role))throw new Error("Invalid role.");
       if(row.role==="admin" && role!=="admin"){
@@ -373,10 +411,56 @@ async function start() {
         const activeAdmins=userSnap.docs.filter(d=>d.data().role==="admin"&&d.data().active!==false);
         if(activeAdmins.length<=1)throw new Error("Cannot remove the application's last active administrator.");
       }
-      await updateDoc(doc(db,"users",row.id),{role,updatedAt:serverTimestamp()});
+      const profileWrite=writeBatch(db);
+      profileWrite.update(doc(db,"users",row.id),{role,updatedAt:serverTimestamp()});
+      if(role==="student"){
+        const batchId=document.getElementById("roleStudentBatch").value.trim();
+        if(!batchId||!batches.some(batch=>batch.id===batchId))throw new Error("Choose an existing Student batch.");
+        profileWrite.set(doc(db,"students",row.id),{
+          name:row.displayName||p.name||"",
+          email:row.email||p.email||"",
+          studentId:p.studentId||"",
+          department:p.department||row.department||"",
+          year:p.year||"1",
+          semester:p.semester||"Semester 1",
+          batchId,
+          active:row.active!==false,
+          createdAt:p.createdAt||row.createdAt||serverTimestamp(),
+          updatedAt:serverTimestamp()
+        },{merge:true});
+      }
+      if(role==="faculty"){
+        const assignedBatchIds=[...document.getElementById("roleFacultyBatches").selectedOptions].map(option=>option.value);
+        const assignedLabIds=[...document.getElementById("roleFacultyLabs").selectedOptions].map(option=>option.value);
+        profileWrite.set(doc(db,"faculty",row.id),{
+          name:row.displayName||p.name||"",
+          email:row.email||p.email||"",
+          facultyId:p.facultyId||p.staffId||"",
+          department:p.department||row.department||"",
+          assignedBatchIds,
+          assignedLabIds,
+          active:row.active!==false,
+          createdAt:p.createdAt||row.createdAt||serverTimestamp(),
+          updatedAt:serverTimestamp()
+        },{merge:true});
+      }
+      await profileWrite.commit();
       toast(`Role changed to ${role}.`);
       await userManagement();
     });
+    const roleSelect=document.getElementById("newRole");
+    const roleFields=document.getElementById("roleProfileFields");
+    const renderRoleFields=()=>{
+      const role=roleSelect.value;
+      roleFields.innerHTML=role==="student"
+        ?`${studentBatchField}`
+        :role==="faculty"
+          ?`${facultyAssignmentField}`
+          :"";
+      if(window.lucide)lucide.createIcons();
+    };
+    renderRoleFields();
+    roleSelect.addEventListener("change",renderRoleFields);
   }
 
   async function toggleUserStatus(row) {
@@ -401,7 +485,8 @@ async function start() {
   async function deleteUserLifecycle(row) {
     if(row.id===auth.currentUser.uid){toast("You cannot delete or deactivate your own account.","error");return;}
     const confirmed=await confirmAction(
-      `Delete/deactivate ${row.displayName||row.email||row.id}? This performs a Firestore soft deletion: the profile and related profile records will be deactivated. Firebase Authentication is not deleted by this browser action.`
+      `Delete/deactivate ${row.displayName||row.email||row.id}? This performs a Firestore soft deletion: the profile and related profile records will be deactivated. Firebase Authentication is not deleted by this browser action.`,
+      {title:"Deactivate user",confirmLabel:"Deactivate",cancelLabel:"Cancel",destructive:true}
     );
     if(!confirmed)return;
     try{
@@ -416,25 +501,25 @@ async function start() {
   }
 
   function openQuickAdd() {
-    openModal("Quick Add","<div class=\"full\"><label>Record type</label><select id=\"quickType\"><option value=\"students\">Student</option><option value=\"faculty\">Faculty</option><option value=\"batches\">Batch</option><option value=\"labs\">Laboratory</option><option value=\"lab_pcs\">PC</option></select></div>",async()=>{
-      const mapping={students:"Student",faculty:"Faculty",batches:"Batch",labs:"Laboratory",lab_pcs:"PC"};
+    openModal("Quick Add","<div class=\"full\"><label>Record type</label><select id=\"quickType\"><option value=\"batches\">Batch</option><option value=\"labs\">Laboratory</option><option value=\"lab_pcs\">PC</option></select></div>",async()=>{
+      const mapping={batches:"Batch",labs:"Laboratory",lab_pcs:"PC"};
       const type=document.getElementById("quickType").value;
       await collectionView(type,mapping[type]);
     });
   }
 
   async function reports() {
-    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Reports</h1><p>Generate filtered attendance and marks exports.</p></div></div><div class="stats-grid"><div class="stat-card"><strong>CSV</strong><span>Attendance report</span><button class="primary-action mt-3" id="attendanceExport">${icon("download")}<span>Export</span></button></div><div class="stat-card"><strong>CSV</strong><span>Marks report</span><button class="primary-action mt-3" id="marksExport">${icon("download")}<span>Export</span></button></div></div>`;
+    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Reports</h1><p>Search authorized Firestore records before exporting.</p></div></div><div class="data-panel mb-3"><div class="table-toolbar"><div class="search-control">${icon("search")}<input id="reportSearch" aria-label="Search report rows by student, batch, session, date, or status" placeholder="Search student, batch, session, date..."></div></div></div><div class="stats-grid"><div class="stat-card"><strong>CSV</strong><span>Attendance report</span><button class="primary-action mt-3" id="attendanceExport">${icon("download")}<span>Export</span></button></div><div class="stat-card"><strong>CSV</strong><span>Marks report</span><button class="primary-action mt-3" id="marksExport">${icon("download")}<span>Export</span></button></div></div>`;
     document.getElementById("attendanceExport").addEventListener("click",async()=>{
       try{
         const rows=await loadAttendanceReportRows(db);
-        exportAttendance(rows);
+        exportAttendance(filterReportRows(rows,document.getElementById("reportSearch").value));
       }catch(error){toast(error.message||"Could not export attendance.","error");}
     });
     document.getElementById("marksExport").addEventListener("click",async()=>{
       try{
         const rows=await loadMarksReportRows(db);
-        exportMarks(rows);
+        exportMarks(filterReportRows(rows,document.getElementById("reportSearch").value));
       }catch(error){toast(error.message||"Could not export marks.","error");}
     });
   }

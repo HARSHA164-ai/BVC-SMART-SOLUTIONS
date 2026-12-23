@@ -7,65 +7,68 @@
 ## Current revalidation and pre-implementation checklist
 
 **Revalidated:** 2026-12-23  
-**Current branch / commit:** `main` / `4e73762` (`update`)  
-**Initial worktree:** no tracked changes; this audit report was the only untracked file. The current source revision is the same commit cited by the original audit, so no later source commit introduced regressions.
+**Current branch / commit:** `main` / `f1e6e93` (`update`)
+**Baseline audited commit:** `4e73762` (`update`)
+**Initial worktree:** clean. The current commit is one commit newer than the report's stated revision. The full report and current tracked rules/source were inspected before implementation; the initial checklist was recorded before edits.
 
-The report was reread in full and its source-level findings were compared with the current tracked rules and application modules before implementation. The classifications below are based on the current source, not a production Firestore run.
+The original findings below were rechecked against `f1e6e93`. Emulator evidence is isolated to the `demo-bvc-smart-solutions` project; no production Firebase project, account, or record was accessed.
 
-| Prior finding | Current classification | Revalidation evidence |
+| Prior finding | Original severity | Current classification | Current evidence |
+|---|---:|---|---|
+| Student-readable QR nonce and broad session-code reads | P0 | ALREADY FIXED | `lab_sessions.qrNonce` is null; hashes live in Faculty-readable `session_secrets`; Students cannot read secrets/codes. Emulator denies both. |
+| Faculty-wide student reads and cross-batch Student session reads | P1 | ALREADY FIXED | Rules and client queries scope Faculty to assigned batches/labs and Students to their own batch. |
+| Attendance corrections bypass audit or mutate identity | P1 | ALREADY FIXED | Rules require matching `getAfter()` audit writes and immutable identity; manual rows without `tokenHash` remain correctable without changing that field. |
+| Faculty scheduled-session activation rejected | P1 | ALREADY FIXED | Client reconciles scheduled sessions; rule permits the scheduled-to-active transaction with a matching private token hash. Emulator pass. |
+| Faculty allocation queries do not prove ownership | P1 | ALREADY FIXED | Allocation/report queries include Faculty and session scope; collection rules enforce assignment scope. |
+| Completed-session marks UI/rules mismatch | P1 | ALREADY FIXED | Client and rules permit marks for active/completed sessions; numeric ranges and totals are enforced. |
+| Duplicate physical PC allocation / unsafe release | P1 | ALREADY FIXED | A transactionally updated `lab_pcs` lock prevents cross-session reuse; completion releases the lock and retains allocation history. Emulator pass. |
+| Batch IDs not surfaced to students | P1 | ALREADY FIXED | Admin displays/copies generated IDs and atomically publishes registration metadata; registration lists active batches. Emulator pass. |
+| CSV formula injection | P2 | ALREADY FIXED | CSV escaping prefixes formula-leading values, including after whitespace; utility tests pass. |
+| External-origin QR redirect | P2 | ALREADY FIXED | Scanner requires the current origin and the check-in route. |
+| Admin dashboard cannot create Firebase Auth accounts | P1 | BLOCKED | Browser-only Spark app intentionally does not create Auth users or contain Admin SDK credentials. Trusted manual Auth provisioning remains a documented operational step. |
+| Student Profile missing batch | P2 | ALREADY FIXED | Student dashboard merges the student's own profile; registration writes matching `batchId` to both profile documents. Emulator registration pass. |
+| Unordered "latest mark" | P2 | ALREADY FIXED | Student results sort by `updatedAt` then `createdAt`. |
+| Blank mark values accepted as zero | P1 | ALREADY FIXED | Client requires an explicit value; rules enforce component ranges and calculated total. Emulator rejects blank/non-numeric values. |
+| Inactive session/attendance/workspace searches | P2 | ALREADY FIXED | Session, attendance, marks, dashboard, user, and report search handlers are wired. |
+| Admin dashboard actions and Analytics placeholders | P2 | ALREADY FIXED | Overview actions are wired and Analytics reads Firestore aggregates; unavailable recent activity is displayed as unavailable. |
+| Inconsistent dynamic icon initialization | P2 | ALREADY FIXED | Dashboard content mutation observer re-renders Lucide icons after dynamic updates. |
+| Incomplete dashboard modal semantics/focus | P2 | ALREADY FIXED | Admin/Faculty dialogs expose dialog semantics, trap focus, restore focus, support Escape, and close on backdrop click. |
+| Unpaginated reads, "Live" labels, no realtime listeners, serial report lookups | P2 | PARTIALLY FIXED | Snapshot labels and parallel report lookups are corrected; large collection reads remain unpaginated and no realtime listener/background scheduler exists. |
+| Public-page horizontal overflow | P2 | NOT REPRODUCIBLE | Current local browser check: 6 public routes × all 11 requested widths; no horizontal overflow. |
+| Authenticated workflows and actual CSV exports | P0/P1 | PARTIALLY FIXED | 12 Emulator rule/workflow tests pass; live Auth, real deployed records, and browser-generated exports remain blocked without authorized test accounts/project. |
+| Authenticated dashboard responsive matrix | P1 | BLOCKED | No authorized role accounts or isolated browser app configuration were supplied; no synthetic dashboard fixtures were used. |
+
+### Additional baseline findings revalidated
+
+| Finding | Current classification | Evidence / resolution |
 |---|---|---|
-| Students can read session docs containing QR nonces; all active users can read session-code docs | STILL PRESENT | `firestore.rules` session and session-code read rules; `faculty.js` writes/rotates `qrNonce`; `attendance.js` checks it. |
-| Faculty can read all student profiles; Students can read sessions across batches | STILL PRESENT | `firestore.rules` student/session read rules; Faculty client reads the full student collection in several flows. |
-| Attendance updates can bypass a linked correction audit and mutate identity fields | STILL PRESENT | `firestore.rules` attendance update and audit-log create rules; UI transaction writes both but the rules do not require the pair. |
-| Scheduled sessions cannot be activated by Faculty under the current update rule | STILL PRESENT | `faculty.js` reconciles `scheduled -> active`; `firestore.rules` Faculty update branch requires old status `active`. |
-| Faculty PC-allocation reads are not scoped to the rule's `facultyUid` condition | STILL PRESENT | `faculty.js` queries all allocations or filters only by `sessionId`; `firestore.rules` restricts reads by the document's owner. |
-| Completed-session marks are offered by the client but rejected by rules | STILL PRESENT | `faculty.js` selects active/completed; `firestore.rules` permits writes only for active sessions. |
-| A physical PC can be allocated in multiple sessions and released inconsistently | STILL PRESENT | Allocation IDs include session ID; client does not reject an already occupied PC; session close marks PCs available. |
-| Admin-generated batch IDs are not surfaced for registration | STILL PRESENT | Admin uses `addDoc` and table columns omit the generated batch ID; registration asks for the exact ID. |
-| CSV values are quoted but formula prefixes are not neutralized | STILL PRESENT | `utils.js` `csvEscape`; report rows include user-provided student names. |
-| QR scanner accepts a matching path on any origin | STILL PRESENT | `qr-scanner.js` checks path/query keys without checking origin. |
-| Admin UI cannot provision Firebase Auth users for Student/Faculty | STILL PRESENT | `admin.js` explicitly throws and README documents manual provisioning. |
-| Student Profile reads a batch ID not written to the user profile | STILL PRESENT | `register.js` writes batch only to `students/{uid}`; `student.js` renders the guard's `users/{uid}` profile. |
-| Student dashboard labels an unordered mark as latest | STILL PRESENT | `student.js` uses the last element of an unordered marks query. |
-| Blank mark inputs can be accepted as zero | STILL PRESENT | `faculty.js` converts input values with `Number("")` before validation. |
-| Session, attendance, and workspace search controls are inactive | STILL PRESENT | Inputs are rendered; no corresponding filter handlers are registered. |
-| Admin overview actions and Analytics are placeholders | STILL PRESENT | `admin.js` renders inert overview buttons and static Analytics panels. |
-| Dynamic icons are not initialized consistently after rendering | PARTIALLY FIXED | Some overview/user-management paths call Lucide, but several dynamic section render paths do not. |
-| Dashboard modal semantics and focus management are incomplete | STILL PRESENT | Admin/Faculty modal markup lacks dialog semantics and focus handling; shared confirmation dialog only partially addresses this. |
-| Unpaginated reads, misleading "Live" labels, no realtime listeners, and serial report lookups | STILL PRESENT | Collection reads and report fallback lookups remain; no `onSnapshot` use found. |
-| Public pages have horizontal overflow | NOT REPRODUCIBLE | Prior local measurements recorded no public-page overflow; the exact prior width-count inconsistency remains disclosed below. |
-| Authenticated workflows, Firebase rules behavior, and live CSV records | BLOCKED | No authorized accounts, test dataset, or Emulator suite existed at the initial check. |
-| Authenticated dashboard responsive matrix | BLOCKED | No authenticated role pages were available for the original browser run. |
-
-### Additional current issues not listed in the earlier audit
-
-These are already present at the same inspected commit; they were newly identified during revalidation, not introduced by a later commit:
-
-- **P1: Faculty can mutate arbitrary PC document fields.** The `lab_pcs` update rule checks only that a Faculty's requested status is in an allowed set; it does not bind changes to an authorized allocation.
-- **P1: Session updates are under-constrained.** A Faculty can update arbitrary fields of an owned active session while satisfying the current status/owner check.
-- **P1: QR attendance rules permit `completed` sessions.** The client rejects completed sessions, but the create rule allows `active` or `completed`; the rule must be the authoritative restriction.
-- **P1: Marks totals/history are not fully verifiable.** Rules do not prove `total` equals the component sum or require a linked history entry for an update.
-- **P1: Manual/QR attendance payload identity fields are incompletely constrained.** Rules do not consistently require `facultyUid`, `batchId`, and all identity fields to match the trusted session/student documents.
-- **P1: Faculty assignment fields are documented but not implemented.** The README calls for assigned batch/lab arrays, but no concrete assignment field names or client/rules enforcement exist.
-- **P2: User-profile edits are non-atomic.** Admin updates `users/{uid}` and the corresponding role profile in separate writes, allowing partial profile changes.
-- **P2: QR secret material is also persisted in the attendance record.** The student can read their own attendance row; a one-way token hash should be stored instead of the raw QR value.
+| Faculty could mutate arbitrary PC fields | ALREADY FIXED | Rules restrict changed fields and validate the session/PC lock pair; allocation and release tests pass. |
+| Faculty session updates were under-constrained | ALREADY FIXED | Rules constrain changed keys and explicitly validate lifecycle transitions. |
+| QR attendance accepted completed sessions | ALREADY FIXED | Rule requires active session, start/end and QR expiry; Emulator rejects completed and expired sessions. |
+| Marks history did not fully match the updated record | ALREADY FIXED | History `updatedMarks` must equal the complete post-write marks document; linked transaction test passes. |
+| Attendance payload identity was not tied to trusted records | ALREADY FIXED | QR/manual rules compare identity to Student and session documents; invalid identity and duplicate attempts are denied. |
+| Faculty assignment fields were undocumented/unimplemented | ALREADY FIXED | `assignedBatchIds` / `assignedLabIds` are managed in User Management and enforced in rules/queries. |
+| Admin profile edits could partially update records | ALREADY FIXED | User Management uses a Firestore batch; Student/Faculty directory rows now route edits to that atomic workflow. |
+| Raw QR material was stored with attendance | ALREADY FIXED | Only the token hash is stored in Attendance; the raw bearer token is carried in the QR URL fragment. |
+| Manual attendance correction rejected rows lacking optional `tokenHash` | FIXED DURING REMEDIATION | Identity rule preserves presence/value when present and permits it to remain absent; Emulator correction test passes. |
+| `test:rules` referenced a missing test module | FIXED DURING REMEDIATION | Added `tests/firestore.rules.test.mjs`; Emulator suite now runs. |
+| README claimed server-side token minting/verification | FIXED DURING REMEDIATION | Documentation now describes the client/Security Rules design and its anti-fraud limitations accurately. |
 
 ### Remediation checklist created before implementation
 
 - [x] Re-read the complete prior audit and record current branch, commit, and worktree state.
-- [x] Compare prior findings against current Firestore rules and client source; classify each finding above.
-- [x] Identify additional current issues and document the emulator/runtime limitations.
-- [ ] Protect QR secrets and session reads; scope Faculty and Student access in rules and matching queries.
-- [ ] Align session transitions, QR expiry, completed-session restrictions, and Spark-safe lazy reconciliation.
-- [ ] Make PC locks globally unique and release/history operations transactionally consistent.
-- [ ] Make attendance corrections atomic, auditable, and identity-preserving.
-- [ ] Align marks policy, validation, history, and Student/dashboard views.
-- [ ] Repair batch publication/selection, profile mapping, and Faculty assignments without silently migrating existing data.
-- [ ] Verify authorized report rows, CSV safety, filters, and dashboard/accessibility defects.
-- [ ] Add isolated Firebase Emulator rules/workflow tests and exercise authenticated role pages at the requested widths.
-- [ ] Update this report with changes, evidence, deployment steps, and residual risks.
+- [x] Compare prior findings against current Firestore rules/client source and classify before editing.
+- [x] Record additional current findings and the runtime/emulator limitations.
+- [x] Verify QR secrecy, role-scoped reads, attendance transactions, lifecycle, PC locks/releases, marks, batch registration, and Faculty reports with isolated Emulator tests.
+- [x] Correct marks-history matching, optional Attendance token-hash identity, dashboard error states, linked profile editing, report search, CSV formula handling tests, and stale documentation.
+- [x] Require Student batch/profile edits to commit together and reserve changed Student IDs; verify one-sided changes and reservation collisions are denied.
+- [x] Recheck public routes at the requested 11 widths and verify public mobile navigation/Escape behavior.
+- [x] Update this report with current results, evidence, deployment guidance, and residual risks.
+- [ ] Authenticate Admin/Faculty/Student UI workflows against a dedicated test project and export real records; blocked because no authorized accounts/project were provided.
 
-## 1. Executive verdict
+> **Report provenance:** Sections 1–14 below preserve the original audit narrative for commit `4e73762`; they are historical baseline evidence, not current HEAD conclusions. The current classifications and final remediation results are recorded above and in Section 15.
+
+## 1. Baseline executive verdict (4e73762)
 
 **Verdict: NOT READY for a live, end-to-end hackathon demonstration.**
 
@@ -318,7 +321,7 @@ The 393 x 852 CSS-pixel viewport used for the iPhone 16 check was included. The 
 10. **P2 - Improve dialogs and data loading.** Add accessible dialog/focus handling, pagination/limits, and accurate stale-data labels.
 11. **Demo gate:** test Admin provisioning, Faculty scheduled-to-active lifecycle, QR attendance, manual attendance/correction, PC allocation/release, completed-session marks, Student self-view, and CSV export in a Firebase Emulator or isolated staging project. Capture expected/denied access tests before using real records.
 
-## 14. Verification matrix and remaining issues
+## 14. Historical verification matrix (4e73762)
 
 | Check | Result | Notes |
 |---|---|---|
@@ -341,4 +344,72 @@ The 393 x 852 CSS-pixel viewport used for the iPhone 16 check was included. The 
 | Live production browser and security headers | NOT TESTED | No production deployment inspection was performed. |
 | Mobile keyboard, screen reader, Lighthouse, load/concurrency | NOT TESTED | Requires dedicated device/accessibility/performance testing. |
 
-**Remaining issues:** the P0 QR exposure and P1 client/rules mismatches are sufficient to block a real-data demo. Authenticated behavior is still unverified; do not treat source inspection or a passing syntax script as proof that Firebase workflows work.
+**Historical remaining issues at 4e73762:** the P0 QR exposure and P1 client/rules mismatches were sufficient to block a real-data demo. Current results are in Section 15.
+
+## 15. Current remediation results (HEAD f1e6e93)
+
+### Results by finding
+
+| Finding / original severity | Root cause | Current changes and evidence | Result |
+|---|---|---|---|
+| QR secret exposure (P0) | Earlier design placed a raw nonce in a student-readable session document and exposed session codes. | Current rules require null `qrNonce`, deny Student access to `session_secrets` and `session_codes`, and validate the submitted token hash against the current secret hash, batch, active state, expiry, and session end. No session schema migration was made. Emulator tests deny secret/code reads, wrong-batch and expired check-ins, completed sessions, and duplicates. README now documents bearer-token/screenshot-sharing limits. | PASS (rules/emulator); no trusted physical-presence verification. |
+| Faculty/Student record scope (P1) | Broad collection permissions and queries did not align. | Current rules/client constrain Faculty records by assigned batch/lab and Students by UID/batch. Emulator tests cover same-batch session access, cross-batch denial, and scoped Faculty attendance queries. | PASS (rules/emulator). |
+| Attendance correction audit and immutable identity (P1) | UI-only transaction pairing was not sufficient; direct writes could bypass or falsify audit data. | Rules require matching audit content through `getAfter()`, immutable identity fields, and an atomic update/log. A manual record may legitimately omit `tokenHash`; the rule now preserves its optional presence/value. Emulator tests cover unauthorized direct update and valid atomic correction. | PASS (rules/emulator). |
+| Session lifecycle and expiry (P1) | Rules and client transitions were inconsistent; Spark has no always-on scheduler. | Current rules allow constrained scheduled-to-active and active-to-completed/cancelled transitions. Client lazily reconciles when Faculty opens the workspace; Firestore Rules still reject check-in after end/expiry. Emulator activation test passes. | PASS (rule path); background transition with all clients closed is BLOCKED by architecture. |
+| PC allocation and release (P1) | Session-scoped allocation IDs alone did not lock a physical PC globally. | Current transactions lock the `lab_pcs` record, validate ownership/assignment and paired allocation records, and release only after completion/cancellation. Tests deny a second-session lock and verify release preserves allocation history and permits later reuse. PC cards use readable numbers. | PASS (rules/emulator). |
+| Observation marks and history (P1) | Client/rule policy and score-history linkage were incomplete. | Blank values are rejected client-side; rules validate each component, 0–20 sum, and active/completed policy. Mark history now requires its complete `updatedMarks` map to equal the post-write record. Emulator tests cover invalid scores, totals, unlinked updates, and valid history. | PASS (rules/emulator). |
+| Batch/profile/assignment mapping (P1/P2) | Registration requires stable matching batch/profile records; profile edits must remain linked. | Current Admin batch creation atomically publishes both `batches` and `registration_batches`; IDs are displayed/copied. Registration writes matching batch IDs to Student and user records. Admin profile edits update both records atomically; rules reject one-sided batch changes, and Student-ID updates atomically reserve a new registration ID while retaining the prior reservation. Faculty assignment fields are managed in User Management. Emulator tests cover registration, batch publication, paired updates, and reservation collision denial. | PASS (source + Emulator tests); existing production records were not migrated. |
+| CSV formula injection / report filtering (P2) | CSV quoting alone does not neutralize spreadsheet formulas; exports lacked search. | CSV escaping prefixes formula-leading values after whitespace; Admin/Faculty report search filters fetched, already-authorized rows. Unit tests cover formula prefixes, quoting, ordinary text, and filtering. Emulator verifies Faculty source query constraints. | PASS (unit + rules tests); actual authorized browser downloads remain BLOCKED. |
+| External-origin QR redirect (P2) | Scanner accepted a QR URL based on path/query only. | Current scanner checks `url.origin === location.origin` before navigation. | PASS (source inspection; browser camera flow not run). |
+| Dashboards, search, errors, icons, dialogs (P2) | Inert controls, success-shaped fallbacks, stale “Live” labels and incomplete dynamic rendering/accessibility. | Current overview actions/Analytics are wired; snapshot labels are accurate; unavailable recent/student dashboard data is shown as an error state. Search is connected in dashboard, sessions, attendance, marks, User Management, and reports. Dynamic icons are re-rendered after DOM changes; dialogs declare semantics, trap/restore focus, and close on Escape. Student/Faculty profile directory actions route through the atomic User Management editor. | PASS (source checks); authenticated content and assistive-tech testing remain BLOCKED. |
+| Admin Auth account provisioning (P1) | Browser clients have no privileged Firebase Auth account-management API; no trusted backend is configured. | No client-side Admin SDK or service credentials were added. README and UI state that Auth accounts require trusted manual provisioning. | BLOCKED by Spark/no-backend constraint; do not claim in-dashboard Auth provisioning. |
+| Collection scale/realtime (P2) | Full collection reads and no server/background process. | Misleading “Live” user labels and serial report fallbacks are corrected, but reads remain unpaginated and no `onSnapshot` listener/scheduler was introduced. | PARTIAL; remaining scale and stale-state risks disclosed below. |
+| Authenticated workflows / responsive matrix / real-data exports | No authorized test identities or isolated UI Firebase configuration were supplied. | Public UI was exercised locally; selected security and workflow paths were seeded only in the Firestore Emulator. No synthetic dashboard data or production writes were used. | BLOCKED for authenticated UI and actual Firestore CSV download verification. |
+
+### Files changed
+
+- `firestore.rules` — exact marks-history/post-write equality, optional `tokenHash` identity preservation, and paired Student/user batch mapping.
+- `js/admin.js` — accurate snapshot labels and errors, linked-profile management path, report search, role/profile mapping, Student batch selection, and ID reservation.
+- `js/faculty.js` — report filtering and accessible search labels; session UI language no longer implies trusted server minting.
+- `js/student.js` — explicit dashboard data-unavailable state rather than a zero-valued fallback.
+- `js/utils.js` — shared report row filtering.
+- `README.md` — accurate Spark QR architecture, provisioning limits, screenshot-sharing risks, test and deployment guidance.
+- `package.json` — explicit Node ESM mode and expanded syntax/utility test command.
+- `tests/firestore.rules.test.mjs` — isolated role, QR, session, attendance, PC, marks, batch, and registration tests.
+- `tests/utils.test.mjs` — CSV formula escaping and report filtering tests.
+- `HACKATHON_READINESS_AUDIT.md` — current classifications, evidence, changes, blockers, and deployment guidance.
+
+### Firestore rules and schema
+
+- No collection/schema migration or production data change was performed.
+- `session_secrets` remains a private collection holding only token hashes and expiry; Attendance stores a hash, never the raw QR token.
+- Rules enforce role/assignment scoping, session/status/expiry checks, Attendance identity and atomic audit, PC locking/release, and complete marks history.
+- Student batch changes require `users/{uid}` and `students/{uid}` to contain the same valid batch in the same atomic operation. Student-ID changes create a `student_registration_ids/{studentId}` reservation; previous IDs remain reserved to avoid reassignment collisions.
+- Rules preserve optional `tokenHash` identity for legacy/manual rows and compare the entire linked marks-history map with the final marks record.
+- Existing user data was not backfilled, deleted, or silently rewritten.
+
+### Tests and browser evidence
+
+| Check | Result | Evidence |
+|---|---|---|
+| `npm test` | PASS | Syntax checks for application modules and 3 utility tests passed. |
+| `npm run test:rules` | PASS | 12 Firestore Emulator tests passed against `demo-bvc-smart-solutions`; includes one-sided profile update and duplicate ID reservation denials. |
+| `git diff --check` | PASS | No whitespace errors in the reviewed worktree changes. |
+| Public responsive routes | PASS | Home, About, How-to-use, Login, Register, Check-in checked at 320, 360, 375, 393, 414, 768, 820, 1024, 1280, 1440, and 1920px; 66 route/width pairs, no overflow. Browser viewport rounding differed by at most 1px. |
+| Public mobile navigation/icons | PASS | Menu open/Escape-close worked; all observed Lucide placeholders initialized. |
+| Admin/Faculty/Student authenticated browser workflows and responsive widths | BLOCKED | No authorized role accounts or isolated browser-Firebase configuration provided. |
+| CSV row export from actual authorized Firestore data | BLOCKED | Mapping/query tests and CSV utility tests passed, but no authenticated browser export was run. |
+| Production rules, live records, deployment, and security headers | NOT TESTED | No production Firebase/Vercel access was used. |
+
+### Remaining risks and deployment
+
+- A QR URL or screenshot is a bearer credential. A currently enrolled student can share it; Rules prove possession of a valid short-lived token, not physical presence or who physically scanned it.
+- The browser creates the QR token; this is not trusted server-side token minting. Strong trusted issuance/replay controls require a backend such as Cloud Functions or Cloud Run. Cloud Functions deployment generally requires Blaze; costs and deployment are separate approval decisions. No paid service was introduced.
+- With Firebase Spark and no trusted scheduler, scheduled/expired session documents may not transition while all clients are closed. End-time and expiry restrictions are still enforced at check-in; Faculty page visits reconcile stored status.
+- Admin/Faculty Auth creation remains a manual trusted setup step; the Admin UI cannot securely create Auth users.
+- Existing Student-ID reservations were not backfilled. The new rules prevent reuse of IDs that are already reserved, but duplicate legacy IDs without reservation documents require a separate inventory/migration plan before uniqueness can be guaranteed for all existing records.
+- Large Firestore reads remain unpaginated; no realtime listener, concurrency/load study, Lighthouse, screen-reader, or device testing was done.
+- Authenticated dashboards, profile/card/table actions, real marks/attendance records, and CSV downloads still need testing in an isolated Firebase project before a live demo with real student data.
+- No migration, GitHub push, or deployment was performed. After approving the target project, run `npm test` and `npm run test:rules`, review/deploy Firestore rules/indexes using the repository's deployment command, provision Admin/Faculty Auth accounts and profiles through a trusted process, then validate each role and export against non-production records before Vercel/Firebase Hosting deployment.
+
+**Final readiness: NOT CERTIFIED for a live real-data hackathon demo.** Security-rule regressions and selected workflows pass in the Emulator, but authenticated end-to-end UI workflows, live exports, and target-project deployment remain BLOCKED/NOT TESTED.
