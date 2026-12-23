@@ -42,7 +42,10 @@ async function start(){
       const snap=await getDocs(query(collection(db,"attendance"),where("studentUid","==",auth.currentUser.uid)));
       const target=document.getElementById("studentAttendance");
       if(snap.empty){target.innerHTML=`${icon("clipboard-x")}<strong>No attendance records</strong><span>Your session history will appear here.</span>`;return}
-      target.className="table-responsive";target.innerHTML=`<table class="data-table"><thead><tr><th>Session</th><th>Date</th><th>Status</th></tr></thead><tbody>${snap.docs.map(d=>{const r=d.data();return`<tr><td>${escapeHtml(r.sessionId||"—")}</td><td>${escapeHtml(r.recordedAt?.toDate?.().toLocaleDateString()||"—")}</td><td><span class="status-pill ${r.status==="present"?"status-present":"status-absent"}">${escapeHtml(r.status||"absent")}</span></td></tr>`}).join("")}</tbody></table>`;
+      const sessionIds=[...new Set(snap.docs.map(d=>d.data().sessionId).filter(Boolean))];
+      const sessionEntries=await Promise.all(sessionIds.map(id=>getDoc(doc(db,"lab_sessions",id))));
+      const sessionMap=new Map(sessionEntries.filter(s=>s.exists()).map(s=>[s.id,{id:s.id,...s.data()}]));
+      target.className="table-responsive";target.innerHTML=`<table class="data-table"><thead><tr><th>Session</th><th>Session code</th><th>Date</th><th>Status</th></tr></thead><tbody>${snap.docs.map(d=>{const r=d.data();const session=sessionMap.get(r.sessionId)||{};return`<tr><td><strong>${escapeHtml(session.subject||"Lab Session")}</strong></td><td><code>${escapeHtml(session.sessionCode||"—")}</code></td><td>${escapeHtml(r.recordedAt?.toDate?.().toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})||"—")}</td><td><span class="status-pill ${r.status==="present"?"status-present":"status-absent"}">${escapeHtml(r.status||"absent")}</span></td></tr>`}).join("")}</tbody></table>`;
     }catch(error){document.getElementById("studentAttendance").innerHTML=`<strong>Unable to load attendance</strong><span>${escapeHtml(error.message)}</span>`}
   }
 
@@ -52,7 +55,10 @@ async function start(){
       const snap=await getDocs(query(collection(db,"observation_marks"),where("studentUid","==",auth.currentUser.uid)));
       const target=document.getElementById("studentMarks");
       if(snap.empty){target.innerHTML=`${icon("badge-x")}<strong>No marks recorded</strong>`;return}
-      target.className="table-responsive";target.innerHTML=`<table class="data-table"><thead><tr><th>Session</th><th>Preparation</th><th>Execution</th><th>Code</th><th>Record</th><th>Viva</th><th>Total</th></tr></thead><tbody>${snap.docs.map(d=>{const r=d.data();return`<tr><td>${escapeHtml(r.sessionId)}</td><td>${r.labPreparation}</td><td>${r.practicalExecution}</td><td>${r.code}</td><td>${r.record}</td><td>${r.viva}</td><td><strong>${r.total}/20</strong></td></tr>`}).join("")}</tbody></table>`;
+      const sessionIds=[...new Set(snap.docs.map(d=>d.data().sessionId).filter(Boolean))];
+      const entries=await Promise.all(sessionIds.map(id=>getDoc(doc(db,"lab_sessions",id))));
+      const sessionMap=new Map(entries.filter(s=>s.exists()).map(s=>[s.id,{id:s.id,...s.data()}]));
+      target.className="table-responsive";target.innerHTML=`<table class="data-table"><thead><tr><th>Session</th><th>Session code</th><th>Preparation</th><th>Execution</th><th>Code</th><th>Record</th><th>Viva</th><th>Total</th></tr></thead><tbody>${snap.docs.map(d=>{const r=d.data();const session=sessionMap.get(r.sessionId)||{};return`<tr><td><strong>${escapeHtml(session.subject||"Lab Session")}</strong></td><td><code>${escapeHtml(session.sessionCode||"—")}</code></td><td>${r.labPreparation}</td><td>${r.practicalExecution}</td><td>${r.code}</td><td>${r.record}</td><td>${r.viva}</td><td><strong>${r.total}/20</strong></td></tr>`}).join("")}</tbody></table>`;
     }catch(error){document.getElementById("studentMarks").innerHTML=`<strong>Unable to load marks</strong><span>${escapeHtml(error.message)}</span>`}
   }
 
@@ -62,7 +68,14 @@ async function start(){
       const snap=await getDocs(query(collection(db,"pc_allocations"),where("studentUid","==",auth.currentUser.uid),where("status","==","occupied")));
       const target=document.getElementById("studentPc");
       if(snap.empty){target.innerHTML=`${icon("monitor-off")}<strong>No active PC allocation</strong>`;return}
-      const r=snap.docs[0].data();target.className="panel";target.innerHTML=`<div class="stat-card" style="box-shadow:none"><div class="stat-icon">${icon("monitor")}</div><strong>${escapeHtml(r.pcId)}</strong><span>Session ${escapeHtml(r.sessionId)}</span></div>`;
+      const r=snap.docs[0].data();
+      const [pcSnap,sessionSnap]=await Promise.all([
+        getDoc(doc(db,"lab_pcs",r.pcId)),
+        getDoc(doc(db,"lab_sessions",r.sessionId))
+      ]);
+      const pc=pcSnap.exists()?pcSnap.data():{};
+      const session=sessionSnap.exists()?sessionSnap.data():{};
+      target.className="panel";target.innerHTML=`<div class="stat-card" style="box-shadow:none"><div class="stat-icon">${icon("monitor")}</div><strong>${escapeHtml(pc.pcNumber||pc.name||pc.pcName||r.pcId)}</strong><span>${escapeHtml(session.subject||"Lab Session")} · Code ${escapeHtml(session.sessionCode||"—")}</span></div>`;
     }catch(error){document.getElementById("studentPc").innerHTML=`<strong>Unable to load allocation</strong><span>${escapeHtml(error.message)}</span>`}
   }
 

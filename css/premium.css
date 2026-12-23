@@ -284,6 +284,29 @@ button:disabled,
   color: var(--danger);
 }
 
+.session-code-banner {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid #dbe7f7;
+  border-radius: var(--radius-md);
+  background: #f8fbff;
+}
+
+.session-code-banner span {
+  color: var(--secondary-text);
+  font-size: 12px;
+}
+
+.session-code-banner strong {
+  color: var(--secondary);
+  font-size: 20px;
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+}
+
 .modal-backdrop-custom {
   backdrop-filter: blur(5px);
 }

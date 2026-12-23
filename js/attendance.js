@@ -31,6 +31,8 @@ else{
         if(attendanceSnap.exists())throw new Error("Attendance has already been recorded for this session.");
         const session=sessionSnap.data();
         if(session.status!=="active")throw new Error("This lab session is closed.");
+        const endAt=session.endAt?.toMillis?.()||(session.expiresAt?.toMillis?.()||0);
+        if(endAt&&endAt<=Date.now())throw new Error("This lab session has ended.");
         if(!studentSnap.exists())throw new Error("Student profile not found.");
         const student=studentSnap.data();
         if(student.active===false)throw new Error("This student account is inactive.");

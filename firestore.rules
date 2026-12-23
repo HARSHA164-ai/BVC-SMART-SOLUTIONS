@@ -117,14 +117,19 @@ service cloud.firestore {
       allow read: if active() && (isAdmin() || resource.data.facultyUid == request.auth.uid || isStudent());
       allow create: if isFaculty()
         && request.resource.data.facultyUid == request.auth.uid
-        && request.resource.data.status == 'active'
+        && request.resource.data.status in ['scheduled','active']
         && request.resource.data.batchId is string
         && request.resource.data.labId is string
         && request.resource.data.subject is string
+        && request.resource.data.sessionCode is string
+        && request.resource.data.sessionCode.matches('^[1-9][0-9]{7}$')
         && request.resource.data.duration is number
         && request.resource.data.duration >= 5
         && request.resource.data.expiresAt is timestamp
         && request.resource.data.expiresAt > request.time
+        && request.resource.data.startAt is timestamp
+        && request.resource.data.endAt is timestamp
+        && request.resource.data.endAt > request.resource.data.startAt
         && request.resource.data.qrNonce is string
         && request.resource.data.qrNonce.size() >= 16;
       allow update: if isAdmin()
@@ -134,6 +139,16 @@ service cloud.firestore {
           && request.resource.data.status in ['active','completed','cancelled']);
       allow delete: if isAdmin()
         || (isFaculty() && resource.data.facultyUid == request.auth.uid);
+    }
+
+    match /session_codes/{code} {
+      allow read: if active();
+      allow create: if isFaculty()
+        && code.matches('^[1-9][0-9]{7}$')
+        && request.resource.data.code == code
+        && request.resource.data.facultyUid == request.auth.uid
+        && request.resource.data.sessionId is string;
+      allow update, delete: if false;
     }
 
     match /attendance/{id} {
@@ -152,8 +167,9 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/students/$(request.auth.uid)).data.active != false
         && get(/databases/$(database)/documents/students/$(request.auth.uid)).data.batchId
            == get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.batchId
-        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.status == 'active'
+        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.status in ['active','completed']
         && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.expiresAt > request.time
+        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.endAt > request.time
         && request.resource.data.qrNonce is string
         && request.resource.data.qrNonce
            == get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.qrNonce;
@@ -166,6 +182,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/students/$(request.resource.data.studentUid))
         && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.facultyUid == request.auth.uid
         && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.status == 'active'
+        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.endAt > request.time
         && get(/databases/$(database)/documents/students/$(request.resource.data.studentUid)).data.batchId
            == get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.batchId;
 
@@ -200,6 +217,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId))
         && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.facultyUid == request.auth.uid
         && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.status == 'active'
+        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.endAt > request.time
         && exists(/databases/$(database)/documents/students/$(request.resource.data.studentUid))
         && get(/databases/$(database)/documents/students/$(request.resource.data.studentUid)).data.batchId
            == get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.batchId;

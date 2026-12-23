@@ -28,10 +28,22 @@ async function start() {
   overview();
 
   async function overview() {
-    const [students,faculty,batches,labs,pcs,sessions,active] = await Promise.all([
-      count(db,"students"),count(db,"faculty"),count(db,"batches"),count(db,"labs"),count(db,"lab_pcs"),count(db,"lab_sessions"),
-      count(db,"lab_sessions")
+    const [students,faculty,batches,labs,pcs,sessionSnap,attendanceSnap,marksSnap] = await Promise.all([
+      count(db,"students"),count(db,"faculty"),count(db,"batches"),count(db,"labs"),count(db,"lab_pcs"),
+      getDocs(collection(db,"lab_sessions")).catch(error=>{console.error("Unable to load sessions.",error);return null;}),
+      getDocs(collection(db,"attendance")).catch(error=>{console.error("Unable to load attendance.",error);return null;}),
+      getDocs(collection(db,"observation_marks")).catch(error=>{console.error("Unable to load marks.",error);return null;})
     ]);
+    const sessions=sessionSnap?.docs.map(d=>({id:d.id,...d.data()}))||[];
+    const attendance=attendanceSnap?.docs.map(d=>d.data())||[];
+    const marks=marksSnap?.docs.map(d=>d.data())||[];
+    const active=sessions.filter(r=>r.status==="active").length;
+    const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+    const todayAttendance=attendance.filter(r=>{
+      const date=r.recordedAt?.toDate?r.recordedAt.toDate():r.recordedAt?new Date(r.recordedAt):null;
+      if(!date||Number.isNaN(date.getTime()))return false;
+      return new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(date)===today;
+    }).length;
     document.getElementById("mainContent").innerHTML = `
       <div class="page-heading"><div><h1>Good morning, ${escapeHtml(profile.displayName || "Admin")}</h1><p>Here is what is happening across the laboratories today.</p></div><button class="primary-action" id="quickAdd">${icon("plus")}<span>Quick add</span></button></div>
       <div class="stats-grid">
@@ -41,8 +53,8 @@ async function start() {
         ${statCard("Laboratories",labs,"flask-conical","Live")}
         ${statCard("Lab PCs",pcs,"monitor","Live")}
         ${statCard("Active Sessions",active,"radio","Live")}
-        ${statCard("Today's Attendance","0","clipboard-check","Live")}
-        ${statCard("Pending Reports","0","file-clock","Live")}
+        ${statCard("Today's Attendance",String(todayAttendance),"clipboard-check","Live")}
+        ${statCard("Observation Marks",String(marks.length),"badge-check","Live")}
       </div>
       <div class="dashboard-grid">
         <section class="panel"><div class="panel-header"><h2>Attendance overview</h2><button>View report</button></div><div class="empty-state"><strong>Awaiting attendance data</strong><span>Real values will appear after sessions are recorded.</span></div></section>
@@ -70,7 +82,7 @@ async function start() {
       }
       const rows = snap.docs.map((item) => ({ id:item.id, ...item.data() }));
       target.className = "table-responsive";
-      target.innerHTML = `<table class="data-table"><thead><tr><th>Name / ID</th><th>Details</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map((row) => `<tr><td><strong>${escapeHtml(row.name || row.displayName || row.pcNumber || row.id)}</strong></td><td>${escapeHtml(row.email || row.code || row.location || row.status || "—")}</td><td><span class="status-pill ${row.active === false ? "status-inactive" : "status-active"}">${row.active === false ? "Inactive" : "Active"}</span></td><td><button class="module-tab edit-row" data-id="${row.id}" data-name="${escapeHtml(row.name || row.displayName || "")}">Edit</button></td></tr>`).join("")}</tbody></table>`;
+      target.innerHTML = `<table class="data-table"><thead><tr><th>Name / ID</th><th>Details</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map((row) => `<tr><td><strong>${escapeHtml(row.name || row.displayName || row.pcNumber || row.subject || row.id)}</strong></td><td>${escapeHtml(row.email || row.sessionCode || row.code || row.location || row.status || "—")}</td><td><span class="status-pill ${row.active === false || row.status==="completed" || row.status==="cancelled" ? "status-inactive" : "status-active"}">${escapeHtml(row.status || (row.active === false ? "Inactive" : "Active"))}</span></td><td><button class="module-tab edit-row" data-id="${row.id}" data-name="${escapeHtml(row.name || row.displayName || row.subject || "")}">${icon("pencil")}<span>Edit</span></button></td></tr>`).join("")}</tbody></table>`;
       target.querySelectorAll(".edit-row").forEach((button, index) => button.addEventListener("click", () => openRecordModal(collectionName,singular,rows[index].id,rows[index])));
       document.getElementById("tableSearch").addEventListener("input",(event) => {
         const term=event.target.value.toLowerCase();
@@ -303,8 +315,22 @@ async function start() {
 
   async function reports() {
     document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Reports</h1><p>Generate filtered attendance and marks exports.</p></div></div><div class="stats-grid"><div class="stat-card"><strong>CSV</strong><span>Attendance report</span><button class="primary-action mt-3" id="attendanceExport">${icon("download")}<span>Export</span></button></div><div class="stat-card"><strong>CSV</strong><span>Marks report</span><button class="primary-action mt-3" id="marksExport">${icon("download")}<span>Export</span></button></div></div>`;
-    document.getElementById("attendanceExport").addEventListener("click",()=>exportAttendance([]));
-    document.getElementById("marksExport").addEventListener("click",()=>exportMarks([]));
+    document.getElementById("attendanceExport").addEventListener("click",async()=>{
+      try{
+        const snap=await getDocs(collection(db,"attendance"));
+        const rows=snap.docs.map(d=>{const r=d.data();return{studentId:r.studentId||"",studentName:r.studentName||"",sessionId:r.sessionId||"",date:formatDate(r.recordedAt),status:r.status||"",recordedAt:r.recordedAt?.toDate?r.recordedAt.toDate().toISOString():""}});
+        if(!rows.length)throw new Error("No attendance records are available to export.");
+        exportAttendance(rows);
+      }catch(error){toast(error.message||"Could not export attendance.","error");}
+    });
+    document.getElementById("marksExport").addEventListener("click",async()=>{
+      try{
+        const snap=await getDocs(collection(db,"observation_marks"));
+        const rows=snap.docs.map(d=>{const r=d.data();return{studentId:r.studentId||"",studentName:r.studentName||"",sessionId:r.sessionId||"",labPreparation:r.labPreparation,practicalExecution:r.practicalExecution,code:r.code,record:r.record,viva:r.viva,total:r.total,maximum:r.maximum||20}});
+        if(!rows.length)throw new Error("No marks records are available to export.");
+        exportMarks(rows);
+      }catch(error){toast(error.message||"Could not export marks.","error");}
+    });
   }
   function analytics() {
     document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Analytics</h1><p>Institution-wide trends and performance.</p></div></div><div class="dashboard-grid"><section class="panel"><div class="panel-header"><h2>Batch-wise attendance</h2></div><div class="empty-state"><strong>Awaiting live attendance data</strong></div></section><section class="panel"><div class="panel-header"><h2>PC utilization</h2></div><div class="empty-state"><strong>Awaiting live allocation data</strong></div></section></div>`;
