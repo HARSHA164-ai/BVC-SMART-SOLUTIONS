@@ -442,6 +442,142 @@ button:disabled,
   border-radius: var(--radius-lg);
 }
 
+/* Login-specific layout overrides; keep the desktop split-screen intact. */
+.auth-page .login-grid {
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+}
+
+.auth-page.public-page {
+  overflow-x: visible;
+}
+
+.auth-page .login-showcase,
+.auth-page .login-panel,
+.auth-page .showcase-content,
+.auth-page .login-card,
+.auth-page .input-with-icon {
+  min-width: 0;
+}
+
+.auth-page .showcase-content h1,
+.auth-page .login-card h2,
+.auth-page .mobile-brand strong,
+.auth-page .login-register-link,
+.auth-page .login-home-link {
+  overflow-wrap: anywhere;
+}
+
+.auth-page .input-with-icon input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.auth-page .login-card {
+  max-width: 100%;
+}
+
+@media (max-width: 767.98px) {
+  .auth-page {
+    min-height: 100vh;
+    min-height: 100svh;
+  }
+
+  .auth-page .login-grid {
+    min-height: 100vh;
+    min-height: 100svh;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .auth-page .login-showcase {
+    display: none;
+  }
+
+  .auth-page .login-panel {
+    min-height: 100vh;
+    min-height: 100svh;
+    display: grid;
+    place-items: start center;
+    padding: clamp(20px, 5vw, 32px);
+  }
+
+  .auth-page .login-card {
+    width: min(440px, 100%);
+  }
+
+  .auth-page .mobile-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: clamp(24px, 7vw, 40px);
+  }
+
+  .auth-page .mobile-brand .brand-mark {
+    flex: 0 0 48px;
+    margin: 0;
+  }
+
+  .auth-page .mobile-brand strong {
+    min-width: 0;
+    font-size: clamp(14px, 4vw, 17px);
+    line-height: 1.35;
+  }
+
+  .auth-page .login-card h2 {
+    font-size: clamp(25px, 7vw, 32px);
+    line-height: 1.2;
+  }
+
+  .auth-page .login-subtitle {
+    margin-bottom: 22px;
+  }
+
+  .auth-page .login-options {
+    flex-wrap: wrap;
+    gap: 10px 14px;
+  }
+
+  .auth-page .login-options label {
+    min-width: 0;
+  }
+
+  .auth-page .login-options .link-button {
+    padding-inline: 0;
+    text-align: left;
+  }
+
+  .auth-page .login-register-link,
+  .auth-page .login-home-link {
+    line-height: 1.6;
+  }
+}
+
+@media (max-width: 399.98px) {
+  .auth-page .login-panel {
+    padding: 18px 16px 24px;
+  }
+
+  .auth-page .mobile-brand {
+    margin-bottom: 24px;
+  }
+
+  .auth-page .mobile-brand .brand-mark {
+    flex-basis: 42px;
+    width: 42px;
+    height: 42px;
+  }
+
+  .auth-page .mobile-brand .brand-mark svg {
+    width: 23px;
+    height: 23px;
+  }
+
+  .auth-page .login-options {
+    align-items: flex-start;
+  }
+}
+
 @media (max-width: 768px) {
   .content {
     padding-bottom: 28px;
