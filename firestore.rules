@@ -1,20 +1,125 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() { return request.auth != null; }
-    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)); }
-    function active() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && profile().data.active != false; }
-    function role() { return active() ? profile().data.role : null; }
-    function isAdmin() { return role() == 'admin'; }
-    function isFaculty() { return role() == 'faculty'; }
-    function isStudent() { return role() == 'student'; }
-    function validStatus(status) { return status in ['present','absent','late','excused']; }
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function studentPath(uid) {
+      return /databases/$(database)/documents/students/$(uid);
+    }
+
+    function facultyPath(uid) {
+      return /databases/$(database)/documents/faculty/$(uid);
+    }
+
+    function sessionPath(sessionId) {
+      return /databases/$(database)/documents/lab_sessions/$(sessionId);
+    }
+
+    function sessionAllocationCount(data) {
+      return data.keys().hasAny(['activeAllocationCount'])
+        ? data.activeAllocationCount
+        : 0;
+    }
+
+    function secretPath(sessionId) {
+      return /databases/$(database)/documents/session_secrets/$(sessionId);
+    }
+
+    function profile() {
+      return get(userPath(request.auth.uid));
+    }
+
+    function active() {
+      return signedIn()
+        && exists(userPath(request.auth.uid))
+        && profile().data.active != false;
+    }
+
+    function role() {
+      return active() ? profile().data.role : null;
+    }
+
+    function isAdmin() {
+      return role() == 'admin';
+    }
+
+    function isFaculty() {
+      return role() == 'faculty';
+    }
+
+    function isStudent() {
+      return role() == 'student';
+    }
+
+    function validAttendanceStatus(status) {
+      return status in ['present', 'absent', 'late', 'excused'];
+    }
+
+    function facultyHasBatch(facultyData, batchId) {
+      return (
+          facultyData.keys().hasAny(['assignedBatchIds'])
+          && facultyData.assignedBatchIds is list
+          && facultyData.assignedBatchIds.hasAny([batchId])
+        ) || (
+          facultyData.keys().hasAny(['assignedBatches'])
+          && facultyData.assignedBatches is list
+          && facultyData.assignedBatches.hasAny([batchId])
+        );
+    }
+
+    function facultyHasLab(facultyData, labId) {
+      return (
+          facultyData.keys().hasAny(['assignedLabIds'])
+          && facultyData.assignedLabIds is list
+          && facultyData.assignedLabIds.hasAny([labId])
+        ) || (
+          facultyData.keys().hasAny(['assignedLabs'])
+          && facultyData.assignedLabs is list
+          && facultyData.assignedLabs.hasAny([labId])
+        );
+    }
+
+    function assignedBatch(batchId) {
+      let path = facultyPath(request.auth.uid);
+      return isFaculty() && exists(path) && facultyHasBatch(get(path).data, batchId);
+    }
+
+    function assignedLab(labId) {
+      let path = facultyPath(request.auth.uid);
+      return isFaculty() && exists(path) && facultyHasLab(get(path).data, labId);
+    }
+
+    function studentInBatch(studentUid, batchId) {
+      let path = studentPath(studentUid);
+      return exists(path)
+        && get(path).data.active != false
+        && get(path).data.batchId == batchId;
+    }
+
+    function roleProfileExistsAfter(uid, newRole) {
+      return newRole == 'admin'
+        || (newRole == 'student'
+          && (exists(studentPath(uid)) || existsAfter(studentPath(uid))))
+        || (newRole == 'faculty'
+          && (exists(facultyPath(uid)) || existsAfter(facultyPath(uid))));
+    }
+
     function validStudentUserRegistration(uid) {
-      let studentPath = /databases/$(database)/documents/students/$(uid);
+      let path = studentPath(uid);
       return signedIn()
         && request.auth.uid == uid
-        && request.resource.data.keys().hasAll(['role','active','displayName','email','createdAt'])
-        && request.resource.data.keys().hasOnly(['role','active','displayName','email','createdAt'])
+        && request.resource.data.keys().hasAll([
+          'role', 'active', 'displayName', 'email', 'batchId', 'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'role', 'active', 'displayName', 'email', 'batchId', 'createdAt'
+        ])
         && request.resource.data.role == 'student'
         && request.resource.data.active == true
         && request.resource.data.displayName is string
@@ -22,18 +127,28 @@ service cloud.firestore {
         && request.resource.data.displayName.size() <= 100
         && request.resource.data.email is string
         && request.resource.data.email == request.auth.token.email
+        && request.resource.data.batchId is string
+        && exists(/databases/$(database)/documents/batches/$(request.resource.data.batchId))
         && request.resource.data.createdAt == request.time
-        && existsAfter(studentPath)
-        && getAfter(studentPath).data.name == request.resource.data.displayName
-        && getAfter(studentPath).data.email == request.resource.data.email;
+        && existsAfter(path)
+        && getAfter(path).data.name == request.resource.data.displayName
+        && getAfter(path).data.email == request.resource.data.email
+        && getAfter(path).data.batchId == request.resource.data.batchId;
     }
+
     function validStudentProfileRegistration(uid) {
-      let userPath = /databases/$(database)/documents/users/$(uid);
+      let userDoc = userPath(uid);
       let registrationId = request.resource.data.studentId;
       return signedIn()
         && request.auth.uid == uid
-        && request.resource.data.keys().hasAll(['name','email','studentId','department','year','semester','batchId','active','createdAt'])
-        && request.resource.data.keys().hasOnly(['name','email','studentId','department','year','semester','batchId','active','createdAt'])
+        && request.resource.data.keys().hasAll([
+          'name', 'email', 'studentId', 'department', 'year', 'semester',
+          'batchId', 'active', 'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'name', 'email', 'studentId', 'department', 'year', 'semester',
+          'batchId', 'active', 'createdAt'
+        ])
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 100
@@ -44,30 +159,457 @@ service cloud.firestore {
         && request.resource.data.department is string
         && request.resource.data.department.size() > 0
         && request.resource.data.department.size() <= 100
-        && request.resource.data.year in ['1','2','3','4']
+        && request.resource.data.year in ['1', '2', '3', '4']
         && request.resource.data.semester is string
         && request.resource.data.semester.size() > 0
         && request.resource.data.semester.size() <= 30
         && request.resource.data.batchId is string
-        && request.resource.data.batchId.size() > 0
-        && request.resource.data.batchId.size() <= 80
         && exists(/databases/$(database)/documents/batches/$(request.resource.data.batchId))
         && request.resource.data.active == true
         && request.resource.data.createdAt == request.time
-        && existsAfter(userPath)
-        && getAfter(userPath).data.role == 'student'
-        && getAfter(userPath).data.active == true
-        && getAfter(userPath).data.displayName == request.resource.data.name
-        && getAfter(userPath).data.email == request.resource.data.email;
+        && existsAfter(userDoc)
+        && getAfter(userDoc).data.role == 'student'
+        && getAfter(userDoc).data.active == true
+        && getAfter(userDoc).data.displayName == request.resource.data.name
+        && getAfter(userDoc).data.email == request.resource.data.email
+        && getAfter(userDoc).data.batchId == request.resource.data.batchId;
+    }
+
+    function validTokenHash(value) {
+      return value is string && value.matches('^[0-9a-f]{64}$');
+    }
+
+    function secretMatchesSessionAfter(sessionId, facultyUid, expiresAt) {
+      let path = secretPath(sessionId);
+      return existsAfter(path)
+        && getAfter(path).data.sessionId == sessionId
+        && getAfter(path).data.facultyUid == facultyUid
+        && validTokenHash(getAfter(path).data.tokenHash)
+        && getAfter(path).data.expiresAt == expiresAt;
+    }
+
+    function sessionCodeMatchesAfter(sessionId, code, facultyUid) {
+      let path = /databases/$(database)/documents/session_codes/$(code);
+      return existsAfter(path)
+        && getAfter(path).data.code == code
+        && getAfter(path).data.sessionId == sessionId
+        && getAfter(path).data.facultyUid == facultyUid;
+    }
+
+    function validSessionCreate(sessionId) {
+      let data = request.resource.data;
+      let secret = secretPath(sessionId);
+      return isFaculty()
+        && data.keys().hasAll([
+          'facultyUid', 'batchId', 'labId', 'subject', 'sessionCode',
+          'status', 'sessionDate', 'startAt', 'endAt', 'expiresAt',
+          'duration', 'qrNonce', 'createdAt', 'updatedAt',
+          'activeAllocationCount'
+        ])
+        && data.keys().hasOnly([
+          'facultyUid', 'batchId', 'labId', 'subject', 'sessionCode',
+          'status', 'batchName', 'labName', 'sessionDate', 'startAt',
+          'endAt', 'expiresAt', 'duration', 'qrNonce', 'createdAt',
+          'updatedAt', 'startedAt', 'activeAllocationCount'
+        ])
+        && data.facultyUid == request.auth.uid
+        && data.batchId is string
+        && assignedBatch(data.batchId)
+        && exists(/databases/$(database)/documents/batches/$(data.batchId))
+        && data.labId is string
+        && assignedLab(data.labId)
+        && exists(/databases/$(database)/documents/labs/$(data.labId))
+        && data.subject is string
+        && data.subject.size() > 0
+        && data.subject.size() <= 120
+        && data.sessionCode is string
+        && data.sessionCode.matches('^[1-9][0-9]{7}$')
+        && data.duration is number
+        && data.duration >= 5
+        && data.activeAllocationCount is number
+        && data.activeAllocationCount == 0
+        && data.startAt is timestamp
+        && data.endAt is timestamp
+        && data.endAt > data.startAt
+        && data.expiresAt is timestamp
+        && data.qrNonce == null
+        && data.createdAt == request.time
+        && data.updatedAt == request.time
+        && sessionCodeMatchesAfter(sessionId, data.sessionCode, request.auth.uid)
+        && (
+          (
+            data.status == 'scheduled'
+            && data.startAt > request.time
+            && data.expiresAt == data.endAt
+            && !existsAfter(secret)
+          )
+          || (
+            data.status == 'active'
+            && data.startAt <= request.time
+            && data.endAt > request.time
+            && data.expiresAt > request.time
+            && data.expiresAt <= data.endAt
+            && secretMatchesSessionAfter(sessionId, request.auth.uid, data.expiresAt)
+          )
+        );
+    }
+
+    function validSessionCodeCreate(code) {
+      let sessionId = request.resource.data.sessionId;
+      let path = sessionPath(sessionId);
+      return isFaculty()
+        && code.matches('^[1-9][0-9]{7}$')
+        && request.resource.data.keys().hasAll([
+          'code', 'sessionId', 'facultyUid', 'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'code', 'sessionId', 'facultyUid', 'createdAt'
+        ])
+        && request.resource.data.code == code
+        && request.resource.data.facultyUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && existsAfter(path)
+        && getAfter(path).data.sessionCode == code
+        && getAfter(path).data.facultyUid == request.auth.uid;
+    }
+
+    function validFacultySessionUpdate(sessionId) {
+      let old = resource.data;
+      let next = request.resource.data;
+      let changed = next.diff(old).affectedKeys();
+      let secret = secretPath(sessionId);
+      let canActivate = old.status == 'scheduled'
+        && next.status == 'active'
+        && next.startAt <= request.time
+        && next.endAt > request.time
+        && next.qrNonce == null
+        && next.expiresAt > request.time
+        && next.expiresAt <= next.endAt
+        && secretMatchesSessionAfter(sessionId, request.auth.uid, next.expiresAt);
+      let canRefresh = old.status == 'active'
+        && next.status == 'active'
+        && next.endAt > request.time
+        && next.qrNonce == null
+        && next.expiresAt > request.time
+        && next.expiresAt <= next.endAt
+        && secretMatchesSessionAfter(sessionId, request.auth.uid, next.expiresAt);
+      let canComplete = old.status == 'active'
+        && next.status == 'completed'
+        && next.qrNonce == null
+        && next.endedBy == request.auth.uid
+        && next.endedAt == request.time
+        && next.expiresAt == request.time
+        && next.activeAllocationCount == 0
+        && !existsAfter(secret);
+      let canExpireScheduled = old.status == 'scheduled'
+        && next.status == 'completed'
+        && old.endAt <= request.time
+        && next.qrNonce == null
+        && next.endedBy == request.auth.uid
+        && next.endedAt == request.time
+        && next.expiresAt == request.time
+        && next.activeAllocationCount == 0
+        && !existsAfter(secret);
+      let canCancel = old.status in ['scheduled', 'active']
+        && next.status == 'cancelled'
+        && next.qrNonce == null
+        && next.cancelledBy == request.auth.uid
+        && next.cancelledAt == request.time
+        && next.expiresAt == request.time
+        && next.activeAllocationCount == 0
+        && !existsAfter(secret);
+      let canAllocate = old.status == 'active'
+        && next.status == 'active'
+        && old.endAt > request.time
+        && next.activeAllocationCount == sessionAllocationCount(old) + 1
+        && changed.hasOnly(['activeAllocationCount', 'updatedAt'])
+        && assignedBatch(old.batchId)
+        && assignedLab(old.labId);
+      let canInitializeAllocationCount = old.status == 'active'
+        && !old.keys().hasAny(['activeAllocationCount'])
+        && next.activeAllocationCount == 0
+        && changed.hasOnly(['activeAllocationCount', 'updatedAt'])
+        && assignedBatch(old.batchId)
+        && assignedLab(old.labId);
+      return isFaculty()
+        && old.facultyUid == request.auth.uid
+        && next.facultyUid == old.facultyUid
+        && changed.hasOnly([
+          'status', 'startedAt', 'endedAt', 'endedBy', 'cancelledAt',
+          'cancelledBy', 'expiresAt', 'qrNonce', 'updatedAt',
+          'activeAllocationCount'
+        ])
+        && next.updatedAt == request.time
+        && (canActivate || canRefresh || canComplete || canExpireScheduled
+          || canCancel || canAllocate || canInitializeAllocationCount);
+    }
+
+    function validPcAllocationPair(sessionId, pcId, studentUid, facultyUid) {
+      let pcAllocation = /databases/$(database)/documents/pc_allocations/$(sessionId + '_' + pcId);
+      let studentAllocation = /databases/$(database)/documents/pc_allocations/$(sessionId + '_' + studentUid);
+      let pc = /databases/$(database)/documents/lab_pcs/$(pcId);
+      let session = sessionPath(sessionId);
+      return existsAfter(pcAllocation)
+        && existsAfter(studentAllocation)
+        && exists(session)
+        && getAfter(session).data.status == 'active'
+        && get(session).data.activeAllocationCount is number
+        && getAfter(session).data.activeAllocationCount
+           == sessionAllocationCount(get(session).data) + 1
+        && getAfter(pcAllocation).data.pcId == pcId
+        && getAfter(pcAllocation).data.studentUid == studentUid
+        && getAfter(pcAllocation).data.sessionId == sessionId
+        && getAfter(pcAllocation).data.facultyUid == facultyUid
+        && getAfter(pcAllocation).data.status == 'occupied'
+        && getAfter(studentAllocation).data.pcId == pcId
+        && getAfter(studentAllocation).data.studentUid == studentUid
+        && getAfter(studentAllocation).data.sessionId == sessionId
+        && getAfter(studentAllocation).data.facultyUid == facultyUid
+        && getAfter(studentAllocation).data.status == 'occupied'
+        && getAfter(pc).data.status == 'occupied'
+        && getAfter(pc).data.currentSessionId == sessionId
+        && getAfter(pc).data.currentStudentUid == studentUid;
+    }
+
+    function validPcLockUpdate(pcId) {
+      let sessionId = request.resource.data.currentSessionId;
+      let studentUid = request.resource.data.currentStudentUid;
+      let session = sessionPath(sessionId);
+      return isFaculty()
+        && resource.data.status == 'available'
+        && request.resource.data.status == 'occupied'
+        && request.resource.data.labId == resource.data.labId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'currentStudentUid', 'currentSessionId', 'updatedAt'
+        ])
+        && exists(session)
+        && get(session).data.facultyUid == request.auth.uid
+        && assignedLab(get(session).data.labId)
+        && get(session).data.labId == resource.data.labId
+        && get(session).data.status == 'active'
+        && get(session).data.endAt > request.time
+        && getAfter(session).data.status == 'active'
+        && getAfter(session).data.endAt > request.time
+        && studentInBatch(studentUid, get(session).data.batchId)
+        && validPcAllocationPair(sessionId, pcId, studentUid, request.auth.uid);
+    }
+
+    function validPcReleaseUpdate(pcId) {
+      let oldSessionId = resource.data.currentSessionId;
+      let oldStudentUid = resource.data.currentStudentUid;
+      let session = sessionPath(oldSessionId);
+      let pcAllocation = /databases/$(database)/documents/pc_allocations/$(oldSessionId + '_' + pcId);
+      let studentAllocation = /databases/$(database)/documents/pc_allocations/$(oldSessionId + '_' + oldStudentUid);
+      return isFaculty()
+        && resource.data.status == 'occupied'
+        && request.resource.data.status == 'available'
+        && request.resource.data.currentStudentUid == null
+        && request.resource.data.currentSessionId == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'currentStudentUid', 'currentSessionId', 'updatedAt'
+        ])
+        && exists(session)
+        && get(session).data.facultyUid == request.auth.uid
+        && (
+          getAfter(session).data.status in ['completed', 'cancelled']
+          || get(session).data.endAt <= request.time
+        )
+        && existsAfter(pcAllocation)
+        && existsAfter(studentAllocation)
+        && getAfter(pcAllocation).data.status == 'released'
+        && getAfter(studentAllocation).data.status == 'released'
+        && getAfter(pcAllocation).data.sessionId == oldSessionId
+        && getAfter(studentAllocation).data.sessionId == oldSessionId;
+    }
+
+    function validPcAdminUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let occupiedLockPreserved = resource.data.status != 'occupied'
+        || (
+          request.resource.data.status == 'occupied'
+          && request.resource.data.labId == resource.data.labId
+          && request.resource.data.currentSessionId == resource.data.currentSessionId
+          && request.resource.data.currentStudentUid == resource.data.currentStudentUid
+        );
+      let availableOnlyFromMaintenance = request.resource.data.status != 'available'
+        || resource.data.status in ['available', 'maintenance'];
+      let maintenanceOnlyWhenUnlocked = request.resource.data.status != 'maintenance'
+        || (
+          resource.data.status in ['available', 'maintenance']
+          && request.resource.data.currentSessionId == null
+          && request.resource.data.currentStudentUid == null
+        );
+      return isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'pcNumber', 'name', 'details', 'labId', 'status', 'updatedAt'
+        ])
+        && request.resource.data.labId is string
+        && exists(/databases/$(database)/documents/labs/$(request.resource.data.labId))
+        && request.resource.data.currentSessionId == resource.data.currentSessionId
+        && request.resource.data.currentStudentUid == resource.data.currentStudentUid
+        && occupiedLockPreserved
+        && availableOnlyFromMaintenance
+        && maintenanceOnlyWhenUnlocked;
+    }
+
+    function validAttendanceIdentity() {
+      return request.resource.data.sessionId == resource.data.sessionId
+        && request.resource.data.studentUid == resource.data.studentUid
+        && request.resource.data.studentId == resource.data.studentId
+        && request.resource.data.studentName == resource.data.studentName
+        && request.resource.data.batchId == resource.data.batchId
+        && request.resource.data.facultyUid == resource.data.facultyUid
+        && request.resource.data.source == resource.data.source
+        && request.resource.data.recordedAt == resource.data.recordedAt
+        && request.resource.data.tokenHash == resource.data.tokenHash;
+    }
+
+    function validAttendanceAuditAfter(attendanceId) {
+      let auditId = request.resource.data.lastAuditId;
+      let auditPath = /databases/$(database)/documents/attendance_audit_logs/$(auditId);
+      return auditId is string
+        && existsAfter(auditPath)
+        && getAfter(auditPath).data.attendanceId == attendanceId
+        && getAfter(auditPath).data.previousStatus == resource.data.status
+        && getAfter(auditPath).data.updatedStatus == request.resource.data.status
+        && getAfter(auditPath).data.reason == request.resource.data.correctionReason
+        && getAfter(auditPath).data.actorUid == request.auth.uid
+        && getAfter(auditPath).data.actorRole == role()
+        && getAfter(auditPath).data.timestamp == request.time;
+    }
+
+    function validAttendanceAuditCreate(auditId) {
+      let data = request.resource.data;
+      let attendancePath = /databases/$(database)/documents/attendance/$(data.attendanceId);
+      return (isAdmin()
+          || (isFaculty()
+            && data.facultyUid == request.auth.uid
+            && exists(sessionPath(data.sessionId))
+            && assignedBatch(get(sessionPath(data.sessionId)).data.batchId)))
+        && data.keys().hasAll([
+          'attendanceId', 'sessionId', 'studentUid', 'facultyUid',
+          'previousStatus', 'updatedStatus', 'reason', 'actorUid',
+          'actorRole', 'timestamp'
+        ])
+        && data.keys().hasOnly([
+          'attendanceId', 'sessionId', 'studentUid', 'facultyUid',
+          'previousStatus', 'updatedStatus', 'reason', 'actorUid',
+          'actorRole', 'timestamp'
+        ])
+        && data.reason is string
+        && data.reason.size() >= 3
+        && data.reason.size() <= 500
+        && validAttendanceStatus(data.previousStatus)
+        && validAttendanceStatus(data.updatedStatus)
+        && data.previousStatus != data.updatedStatus
+        && data.actorUid == request.auth.uid
+        && data.actorRole == role()
+        && data.timestamp == request.time
+        && exists(attendancePath)
+        && get(attendancePath).data.status == data.previousStatus
+        && get(attendancePath).data.sessionId == data.sessionId
+        && get(attendancePath).data.studentUid == data.studentUid
+        && get(attendancePath).data.facultyUid == data.facultyUid
+        && (isAdmin() || get(attendancePath).data.facultyUid == request.auth.uid)
+        && existsAfter(attendancePath)
+        && getAfter(attendancePath).data.lastAuditId == auditId
+        && getAfter(attendancePath).data.status == data.updatedStatus
+        && getAfter(attendancePath).data.correctionReason == data.reason
+        && getAfter(attendancePath).data.overriddenBy == request.auth.uid;
+    }
+
+    function validMarksShape(data) {
+      return data.labPreparation is number
+        && data.labPreparation >= 0 && data.labPreparation <= 4
+        && data.practicalExecution is number
+        && data.practicalExecution >= 0 && data.practicalExecution <= 6
+        && data.code is number
+        && data.code >= 0 && data.code <= 5
+        && data.record is number
+        && data.record >= 0 && data.record <= 3
+        && data.viva is number
+        && data.viva >= 0 && data.viva <= 2
+        && data.total is number
+        && data.total == data.labPreparation + data.practicalExecution + data.code + data.record + data.viva
+        && data.total >= 0 && data.total <= 20
+        && data.maximum == 20;
+    }
+
+    function marksSessionIsAuthorized(sessionId, studentUid) {
+      let path = sessionPath(sessionId);
+      return exists(path)
+        && get(path).data.facultyUid == request.auth.uid
+        && get(path).data.status in ['active', 'completed', 'cancelled']
+        && assignedBatch(get(path).data.batchId)
+        && studentInBatch(studentUid, get(path).data.batchId);
+    }
+
+    function marksSessionCanBeWritten(sessionId, studentUid) {
+      let path = sessionPath(sessionId);
+      return marksSessionIsAuthorized(sessionId, studentUid)
+        && get(path).data.status in ['active', 'completed']
+        && (get(path).data.status == 'completed' || get(path).data.endAt > request.time);
+    }
+
+    function validMarksHistoryAfter(markId) {
+      let historyId = request.resource.data.historyId;
+      let historyPath = /databases/$(database)/documents/observation_mark_history/$(historyId);
+      return historyId is string
+        && existsAfter(historyPath)
+        && getAfter(historyPath).data.marksId == markId
+        && getAfter(historyPath).data.facultyUid == request.auth.uid
+        && getAfter(historyPath).data.previousMarks == resource.data
+        && getAfter(historyPath).data.updatedMarks.labPreparation == request.resource.data.labPreparation
+        && getAfter(historyPath).data.updatedMarks.practicalExecution == request.resource.data.practicalExecution
+        && getAfter(historyPath).data.updatedMarks.code == request.resource.data.code
+        && getAfter(historyPath).data.updatedMarks.record == request.resource.data.record
+        && getAfter(historyPath).data.updatedMarks.viva == request.resource.data.viva
+        && getAfter(historyPath).data.updatedMarks.total == request.resource.data.total
+        && getAfter(historyPath).data.timestamp == request.time;
+    }
+
+    function validMarksHistoryCreate(historyId) {
+      let data = request.resource.data;
+      let marksPath = /databases/$(database)/documents/observation_marks/$(data.marksId);
+      return isFaculty()
+        && data.keys().hasAll([
+          'marksId', 'previousMarks', 'updatedMarks', 'facultyUid', 'timestamp'
+        ])
+        && data.keys().hasOnly([
+          'marksId', 'previousMarks', 'updatedMarks', 'facultyUid', 'timestamp'
+        ])
+        && data.facultyUid == request.auth.uid
+        && data.previousMarks is map
+        && data.updatedMarks is map
+        && data.timestamp == request.time
+        && exists(marksPath)
+        && get(marksPath).data.facultyUid == request.auth.uid
+        && data.previousMarks == get(marksPath).data
+        && existsAfter(marksPath)
+        && getAfter(marksPath).data.historyId == historyId
+        && getAfter(marksPath).data.sessionId == get(marksPath).data.sessionId
+        && getAfter(marksPath).data.studentUid == get(marksPath).data.studentUid
+        && getAfter(marksPath).data.labPreparation == data.updatedMarks.labPreparation
+        && getAfter(marksPath).data.practicalExecution == data.updatedMarks.practicalExecution
+        && getAfter(marksPath).data.code == data.updatedMarks.code
+        && getAfter(marksPath).data.record == data.updatedMarks.record
+        && getAfter(marksPath).data.viva == data.updatedMarks.viva
+        && getAfter(marksPath).data.total == data.updatedMarks.total;
     }
 
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-      allow create: if isAdmin()
-        && request.resource.data.role in ['admin','faculty','student']
+      allow create: if (isAdmin()
+          && request.resource.data.role in ['admin', 'faculty', 'student']
+          && roleProfileExistsAfter(uid, request.resource.data.role))
         || validStudentUserRegistration(uid);
       allow update: if isAdmin()
-        && request.resource.data.role in ['admin','faculty','student']
+        && request.resource.data.role in ['admin', 'faculty', 'student']
+        && roleProfileExistsAfter(uid, request.resource.data.role)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'role', 'active', 'displayName', 'email', 'batchId', 'department',
+          'phone', 'updatedAt', 'deletedAt', 'deletedBy'
+        ])
         && (
           request.auth.uid != uid
           || (
@@ -79,183 +621,368 @@ service cloud.firestore {
     }
 
     match /students/{uid} {
-      allow read: if isAdmin() || (isStudent() && request.auth.uid == uid) || isFaculty();
+      allow read: if isAdmin()
+        || (isStudent() && request.auth.uid == uid)
+        || (isFaculty() && assignedBatch(resource.data.batchId));
       allow create: if isAdmin() || validStudentProfileRegistration(uid);
       allow update: if isAdmin();
       allow delete: if isAdmin();
     }
+
     match /student_registration_ids/{studentId} {
       allow read: if isAdmin();
       allow create: if signedIn()
-        && request.resource.data.keys().hasAll(['uid','studentId','createdAt'])
-        && request.resource.data.keys().hasOnly(['uid','studentId','createdAt'])
+        && request.resource.data.keys().hasAll(['uid', 'studentId', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['uid', 'studentId', 'createdAt'])
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.studentId == studentId
         && studentId.matches('^[A-Z0-9-]{3,32}$')
         && request.resource.data.createdAt == request.time
-        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
-        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'student'
-        && existsAfter(/databases/$(database)/documents/students/$(request.auth.uid))
-        && getAfter(/databases/$(database)/documents/students/$(request.auth.uid)).data.studentId == studentId;
+        && existsAfter(userPath(request.auth.uid))
+        && getAfter(userPath(request.auth.uid)).data.role == 'student'
+        && existsAfter(studentPath(request.auth.uid))
+        && getAfter(studentPath(request.auth.uid)).data.studentId == studentId;
       allow update: if false;
       allow delete: if isAdmin();
     }
+
     match /faculty/{uid} {
       allow read: if isAdmin() || (isFaculty() && request.auth.uid == uid);
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasAny(['assignedBatchIds'])
+        && request.resource.data.assignedBatchIds is list
+        && request.resource.data.keys().hasAny(['assignedLabIds'])
+        && request.resource.data.assignedLabIds is list;
+      allow delete: if false;
+    }
+
+    match /registration_batches/{batchId} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasAll(['name', 'code', 'active'])
+        && request.resource.data.keys().hasOnly(['name', 'code', 'active'])
+        && request.resource.data.name is string
+        && request.resource.data.code is string
+        && request.resource.data.active is bool
+        && existsAfter(/databases/$(database)/documents/batches/$(batchId))
+        && getAfter(/databases/$(database)/documents/batches/$(batchId)).data.name == request.resource.data.name
+        && getAfter(/databases/$(database)/documents/batches/$(batchId)).data.code == request.resource.data.code;
+      allow delete: if isAdmin();
+    }
+
+    match /batches/{id} {
+      allow read: if isAdmin()
+        || (isFaculty() && assignedBatch(id))
+        || (isStudent() && get(studentPath(request.auth.uid)).data.batchId == id);
       allow create, update, delete: if isAdmin();
     }
-    match /batches/{id} { allow read: if active(); allow write: if isAdmin(); }
-    match /labs/{id} { allow read: if active(); allow write: if isAdmin(); }
+
+    match /labs/{id} {
+      allow read: if isAdmin() || (isFaculty() && assignedLab(id));
+      allow write: if isAdmin();
+    }
+
     match /lab_pcs/{id} {
-      allow read: if active();
-      allow create, delete: if isAdmin();
-      allow update: if isAdmin()
-        || (isFaculty() && request.resource.data.status in ['available','occupied','maintenance']);
+      allow read: if isAdmin()
+        || (isFaculty() && assignedLab(resource.data.labId))
+        || (isStudent() && resource.data.currentStudentUid == request.auth.uid);
+      allow create: if isAdmin()
+        && request.resource.data.status in ['available', 'maintenance']
+        && request.resource.data.labId is string
+        && request.resource.data.currentSessionId == null
+        && request.resource.data.currentStudentUid == null
+        && exists(/databases/$(database)/documents/labs/$(request.resource.data.labId));
+      allow update: if validPcAdminUpdate() || validPcLockUpdate(id) || validPcReleaseUpdate(id);
+      allow delete: if false;
     }
 
     match /lab_sessions/{id} {
-      allow read: if active() && (isAdmin() || resource.data.facultyUid == request.auth.uid || isStudent());
-      allow create: if isFaculty()
-        && request.resource.data.facultyUid == request.auth.uid
-        && request.resource.data.status in ['scheduled','active']
-        && request.resource.data.batchId is string
-        && request.resource.data.labId is string
-        && request.resource.data.subject is string
-        && request.resource.data.sessionCode is string
-        && request.resource.data.sessionCode.matches('^[1-9][0-9]{7}$')
-        && request.resource.data.duration is number
-        && request.resource.data.duration >= 5
-        && request.resource.data.expiresAt is timestamp
-        && request.resource.data.expiresAt > request.time
-        && request.resource.data.startAt is timestamp
-        && request.resource.data.endAt is timestamp
-        && request.resource.data.endAt > request.resource.data.startAt
-        && request.resource.data.qrNonce is string
-        && request.resource.data.qrNonce.size() >= 16;
-      allow update: if isAdmin()
+      allow read: if isAdmin()
         || (isFaculty() && resource.data.facultyUid == request.auth.uid
-          && request.resource.data.facultyUid == request.auth.uid
-          && resource.data.status == 'active'
-          && request.resource.data.status in ['active','completed','cancelled']);
-      allow delete: if isAdmin()
+          && assignedBatch(resource.data.batchId)
+          && assignedLab(resource.data.labId))
+        || (isStudent()
+          && resource.data.qrNonce == null
+          && get(studentPath(request.auth.uid)).data.batchId == resource.data.batchId);
+      allow create: if validSessionCreate(id);
+      allow update: if validFacultySessionUpdate(id);
+      allow delete: if false;
+    }
+
+    match /session_secrets/{sessionId} {
+      allow read: if isAdmin()
         || (isFaculty() && resource.data.facultyUid == request.auth.uid);
+      allow create: if isFaculty()
+        && request.resource.data.keys().hasAll([
+          'sessionId', 'facultyUid', 'tokenHash', 'expiresAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'sessionId', 'facultyUid', 'tokenHash', 'expiresAt', 'updatedAt'
+        ])
+        && request.resource.data.sessionId == sessionId
+        && request.resource.data.facultyUid == request.auth.uid
+        && validTokenHash(request.resource.data.tokenHash)
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.updatedAt == request.time
+        && secretMatchesSessionAfter(
+          sessionId, request.auth.uid, request.resource.data.expiresAt
+        )
+        && getAfter(sessionPath(sessionId)).data.status == 'active'
+        && getAfter(sessionPath(sessionId)).data.facultyUid == request.auth.uid
+        && getAfter(sessionPath(sessionId)).data.qrNonce == null;
+      allow update: if isFaculty()
+        && resource.data.facultyUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'tokenHash', 'expiresAt', 'updatedAt'
+        ])
+        && request.resource.data.sessionId == resource.data.sessionId
+        && request.resource.data.facultyUid == resource.data.facultyUid
+        && validTokenHash(request.resource.data.tokenHash)
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.updatedAt == request.time
+        && secretMatchesSessionAfter(
+          sessionId, request.auth.uid, request.resource.data.expiresAt
+        )
+        && getAfter(sessionPath(sessionId)).data.status == 'active'
+        && getAfter(sessionPath(sessionId)).data.endAt > request.time;
+      allow delete: if isAdmin()
+        || (isFaculty()
+          && resource.data.facultyUid == request.auth.uid
+          && getAfter(sessionPath(sessionId)).data.status in ['completed', 'cancelled']);
     }
 
     match /session_codes/{code} {
-      allow read: if active();
-      allow create: if isFaculty()
-        && code.matches('^[1-9][0-9]{7}$')
-        && request.resource.data.code == code
-        && request.resource.data.facultyUid == request.auth.uid
-        && request.resource.data.sessionId is string;
+      allow get: if isAdmin()
+        || (isFaculty()
+          && resource.data.facultyUid == request.auth.uid
+          && exists(sessionPath(resource.data.sessionId))
+          && assignedBatch(get(sessionPath(resource.data.sessionId)).data.batchId)
+          && assignedLab(get(sessionPath(resource.data.sessionId)).data.labId));
+      allow list: if false;
+      allow create: if validSessionCodeCreate(code);
       allow update, delete: if false;
     }
 
     match /attendance/{id} {
       allow read: if isAdmin()
-        || (isFaculty() && resource.data.facultyUid == request.auth.uid)
+        || (isFaculty() && resource.data.facultyUid == request.auth.uid
+          && assignedBatch(resource.data.batchId))
         || (isStudent() && resource.data.studentUid == request.auth.uid);
 
       allow create: if isStudent()
+        && request.resource.data.keys().hasAll([
+          'sessionId', 'studentUid', 'studentId', 'studentName', 'batchId',
+          'facultyUid', 'status', 'source', 'recordedAt', 'tokenHash'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'sessionId', 'studentUid', 'studentId', 'studentName', 'batchId',
+          'facultyUid', 'status', 'source', 'recordedAt', 'tokenHash'
+        ])
         && id == request.resource.data.sessionId + '_' + request.auth.uid
-        && validStatus(request.resource.data.status)
+        && request.resource.data.studentUid == request.auth.uid
         && request.resource.data.status == 'present'
         && request.resource.data.source == 'qr'
-        && request.resource.data.studentUid == request.auth.uid
-        && exists(/databases/$(database)/documents/students/$(request.auth.uid))
-        && exists(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId))
-        && get(/databases/$(database)/documents/students/$(request.auth.uid)).data.active != false
-        && get(/databases/$(database)/documents/students/$(request.auth.uid)).data.batchId
-           == get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.batchId
-        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.status in ['active','completed']
-        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.expiresAt > request.time
-        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.endAt > request.time
-        && request.resource.data.qrNonce is string
-        && request.resource.data.qrNonce
-           == get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.qrNonce;
+        && request.resource.data.recordedAt == request.time
+        && validTokenHash(request.resource.data.tokenHash)
+        && exists(studentPath(request.auth.uid))
+        && get(studentPath(request.auth.uid)).data.active != false
+        && exists(sessionPath(request.resource.data.sessionId))
+        && get(sessionPath(request.resource.data.sessionId)).data.status == 'active'
+        && get(sessionPath(request.resource.data.sessionId)).data.startAt <= request.time
+        && get(sessionPath(request.resource.data.sessionId)).data.endAt > request.time
+        && getAfter(sessionPath(request.resource.data.sessionId)).data.status == 'active'
+        && getAfter(sessionPath(request.resource.data.sessionId)).data.endAt > request.time
+        && get(sessionPath(request.resource.data.sessionId)).data.expiresAt > request.time
+        && get(studentPath(request.auth.uid)).data.batchId
+           == get(sessionPath(request.resource.data.sessionId)).data.batchId
+        && request.resource.data.batchId
+           == get(sessionPath(request.resource.data.sessionId)).data.batchId
+        && request.resource.data.facultyUid
+           == get(sessionPath(request.resource.data.sessionId)).data.facultyUid
+        && request.resource.data.studentId == get(studentPath(request.auth.uid)).data.studentId
+        && request.resource.data.studentName == get(studentPath(request.auth.uid)).data.name
+        && exists(secretPath(request.resource.data.sessionId))
+        && get(secretPath(request.resource.data.sessionId)).data.facultyUid
+           == get(sessionPath(request.resource.data.sessionId)).data.facultyUid
+        && get(secretPath(request.resource.data.sessionId)).data.expiresAt > request.time
+        && get(secretPath(request.resource.data.sessionId)).data.expiresAt
+           == get(sessionPath(request.resource.data.sessionId)).data.expiresAt
+        && request.resource.data.tokenHash
+           == get(secretPath(request.resource.data.sessionId)).data.tokenHash;
 
       allow create: if isFaculty()
+        && request.resource.data.keys().hasAll([
+          'sessionId', 'studentUid', 'studentId', 'studentName', 'batchId',
+          'facultyUid', 'status', 'source', 'recordedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'sessionId', 'studentUid', 'studentId', 'studentName', 'batchId',
+          'facultyUid', 'status', 'source', 'recordedAt'
+        ])
         && id == request.resource.data.sessionId + '_' + request.resource.data.studentUid
-        && validStatus(request.resource.data.status)
         && request.resource.data.source == 'manual'
-        && exists(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId))
-        && exists(/databases/$(database)/documents/students/$(request.resource.data.studentUid))
-        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.facultyUid == request.auth.uid
-        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.status == 'active'
-        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.endAt > request.time
-        && get(/databases/$(database)/documents/students/$(request.resource.data.studentUid)).data.batchId
-           == get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.batchId;
+        && request.resource.data.facultyUid == request.auth.uid
+        && request.resource.data.recordedAt == request.time
+        && validAttendanceStatus(request.resource.data.status)
+        && exists(sessionPath(request.resource.data.sessionId))
+        && get(sessionPath(request.resource.data.sessionId)).data.facultyUid == request.auth.uid
+        && assignedBatch(get(sessionPath(request.resource.data.sessionId)).data.batchId)
+        && get(sessionPath(request.resource.data.sessionId)).data.status == 'active'
+        && get(sessionPath(request.resource.data.sessionId)).data.startAt <= request.time
+        && get(sessionPath(request.resource.data.sessionId)).data.endAt > request.time
+        && getAfter(sessionPath(request.resource.data.sessionId)).data.status == 'active'
+        && getAfter(sessionPath(request.resource.data.sessionId)).data.endAt > request.time
+        && studentInBatch(
+          request.resource.data.studentUid,
+          get(sessionPath(request.resource.data.sessionId)).data.batchId
+        )
+        && request.resource.data.batchId == get(sessionPath(request.resource.data.sessionId)).data.batchId
+        && request.resource.data.studentId == get(studentPath(request.resource.data.studentUid)).data.studentId
+        && request.resource.data.studentName == get(studentPath(request.resource.data.studentUid)).data.name;
 
-      allow update: if isAdmin()
-        || (isFaculty() && resource.data.facultyUid == request.auth.uid
-          && validStatus(request.resource.data.status));
-      allow delete: if isAdmin();
+      allow update: if (isAdmin()
+          || (isFaculty()
+            && resource.data.facultyUid == request.auth.uid
+            && assignedBatch(resource.data.batchId)))
+        && validAttendanceIdentity()
+        && request.resource.data.status != resource.data.status
+        && validAttendanceStatus(request.resource.data.status)
+        && request.resource.data.overriddenBy == request.auth.uid
+        && request.resource.data.correctionReason is string
+        && request.resource.data.correctionReason.size() >= 3
+        && request.resource.data.correctionReason.size() <= 500
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'overriddenBy', 'correctionReason', 'lastAuditId', 'updatedAt'
+        ])
+        && validAttendanceAuditAfter(id);
+      allow delete: if false;
     }
 
     match /attendance_audit_logs/{id} {
-      allow read: if isAdmin() || (isFaculty() && resource.data.facultyUid == request.auth.uid);
-      allow create: if isFaculty()
-        && request.resource.data.facultyUid == request.auth.uid
-        && request.resource.data.reason is string
-        && request.resource.data.reason.size() >= 3
-        && request.resource.data.attendanceId is string
-        && validStatus(request.resource.data.previousStatus)
-        && validStatus(request.resource.data.updatedStatus);
+      allow read: if isAdmin()
+        || (isFaculty()
+          && resource.data.facultyUid == request.auth.uid
+          && exists(sessionPath(resource.data.sessionId))
+          && assignedBatch(get(sessionPath(resource.data.sessionId)).data.batchId));
+      allow create: if validAttendanceAuditCreate(id);
       allow update, delete: if false;
     }
 
     match /pc_allocations/{id} {
       allow read: if isAdmin()
-        || (isFaculty() && resource.data.facultyUid == request.auth.uid)
+        || (isFaculty()
+          && resource.data.facultyUid == request.auth.uid
+          && exists(sessionPath(resource.data.sessionId))
+          && assignedBatch(get(sessionPath(resource.data.sessionId)).data.batchId)
+          && assignedLab(get(sessionPath(resource.data.sessionId)).data.labId))
         || (isStudent() && resource.data.studentUid == request.auth.uid);
       allow create: if isFaculty()
+        && request.resource.data.keys().hasAll([
+          'pcId', 'studentUid', 'sessionId', 'facultyUid', 'status', 'allocatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'pcId', 'studentUid', 'sessionId', 'facultyUid', 'status',
+          'allocatedAt', 'releasedAt', 'releaseReason'
+        ])
         && request.resource.data.facultyUid == request.auth.uid
         && request.resource.data.status == 'occupied'
-        && request.resource.data.sessionId is string
-        && request.resource.data.studentUid is string
-        && request.resource.data.pcId is string
-        && exists(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId))
-        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.facultyUid == request.auth.uid
-        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.status == 'active'
-        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.endAt > request.time
-        && exists(/databases/$(database)/documents/students/$(request.resource.data.studentUid))
-        && get(/databases/$(database)/documents/students/$(request.resource.data.studentUid)).data.batchId
-           == get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.batchId;
-      allow update: if isAdmin() || (isFaculty() && resource.data.facultyUid == request.auth.uid);
-      allow delete: if isAdmin() || (isFaculty() && resource.data.facultyUid == request.auth.uid);
+        && request.resource.data.allocatedAt == request.time
+        && (id == request.resource.data.sessionId + '_' + request.resource.data.pcId
+          || id == request.resource.data.sessionId + '_' + request.resource.data.studentUid)
+        && exists(sessionPath(request.resource.data.sessionId))
+        && get(sessionPath(request.resource.data.sessionId)).data.facultyUid == request.auth.uid
+        && assignedBatch(get(sessionPath(request.resource.data.sessionId)).data.batchId)
+        && assignedLab(get(sessionPath(request.resource.data.sessionId)).data.labId)
+        && get(sessionPath(request.resource.data.sessionId)).data.status == 'active'
+        && get(sessionPath(request.resource.data.sessionId)).data.startAt <= request.time
+        && get(sessionPath(request.resource.data.sessionId)).data.endAt > request.time
+        && studentInBatch(
+          request.resource.data.studentUid,
+          get(sessionPath(request.resource.data.sessionId)).data.batchId
+        )
+        && exists(/databases/$(database)/documents/lab_pcs/$(request.resource.data.pcId))
+        && get(/databases/$(database)/documents/lab_pcs/$(request.resource.data.pcId)).data.labId
+           == get(sessionPath(request.resource.data.sessionId)).data.labId
+        && get(/databases/$(database)/documents/lab_pcs/$(request.resource.data.pcId)).data.status == 'available'
+        && validPcAllocationPair(
+          request.resource.data.sessionId,
+          request.resource.data.pcId,
+          request.resource.data.studentUid,
+          request.auth.uid
+        );
+      allow update: if isAdmin()
+        || (isFaculty()
+          && resource.data.facultyUid == request.auth.uid
+          && resource.data.status == 'occupied'
+          && request.resource.data.status == 'released'
+          && request.resource.data.pcId == resource.data.pcId
+          && request.resource.data.studentUid == resource.data.studentUid
+          && request.resource.data.sessionId == resource.data.sessionId
+          && request.resource.data.facultyUid == resource.data.facultyUid
+          && request.resource.data.releasedAt == request.time
+          && request.resource.data.releaseReason is string
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'releasedAt', 'releaseReason'
+          ])
+          && getAfter(sessionPath(resource.data.sessionId)).data.facultyUid == request.auth.uid
+          && (
+            getAfter(sessionPath(resource.data.sessionId)).data.status in ['completed', 'cancelled']
+            || get(sessionPath(resource.data.sessionId)).data.endAt <= request.time
+          ));
+      allow delete: if false;
     }
 
     match /observation_marks/{id} {
       allow read: if isAdmin()
         || (isStudent() && resource.data.studentUid == request.auth.uid)
-        || (isFaculty() && resource.data.facultyUid == request.auth.uid);
-      allow create, update: if isFaculty()
+        || (isFaculty()
+          && resource.data.facultyUid == request.auth.uid
+          && marksSessionIsAuthorized(resource.data.sessionId, resource.data.studentUid));
+      allow create: if isFaculty()
+        && request.resource.data.keys().hasAll([
+          'sessionId', 'studentUid', 'facultyUid', 'labPreparation',
+          'practicalExecution', 'code', 'record', 'viva', 'total',
+          'maximum', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'sessionId', 'studentUid', 'facultyUid', 'labPreparation',
+          'practicalExecution', 'code', 'record', 'viva', 'total',
+          'maximum', 'createdAt', 'updatedAt', 'historyId'
+        ])
         && id == request.resource.data.sessionId + '_' + request.resource.data.studentUid
         && request.resource.data.facultyUid == request.auth.uid
-        && exists(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId))
-        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.facultyUid == request.auth.uid
-        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.status == 'active'
-        && request.resource.data.labPreparation is number
-        && request.resource.data.labPreparation >= 0 && request.resource.data.labPreparation <= 4
-        && request.resource.data.practicalExecution is number
-        && request.resource.data.practicalExecution >= 0 && request.resource.data.practicalExecution <= 6
-        && request.resource.data.code is number
-        && request.resource.data.code >= 0 && request.resource.data.code <= 5
-        && request.resource.data.record is number
-        && request.resource.data.record >= 0 && request.resource.data.record <= 3
-        && request.resource.data.viva is number
-        && request.resource.data.viva >= 0 && request.resource.data.viva <= 2
-        && request.resource.data.total is number
-        && request.resource.data.total >= 0 && request.resource.data.total <= 20
-        && request.resource.data.maximum == 20;
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && validMarksShape(request.resource.data)
+        && marksSessionCanBeWritten(request.resource.data.sessionId, request.resource.data.studentUid);
+      allow update: if isFaculty()
+        && resource.data.facultyUid == request.auth.uid
+        && request.resource.data.facultyUid == resource.data.facultyUid
+        && request.resource.data.sessionId == resource.data.sessionId
+        && request.resource.data.studentUid == resource.data.studentUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'labPreparation', 'practicalExecution', 'code', 'record', 'viva',
+          'total', 'maximum', 'updatedAt', 'historyId'
+        ])
+        && request.resource.data.updatedAt == request.time
+        && validMarksShape(request.resource.data)
+        && marksSessionCanBeWritten(resource.data.sessionId, resource.data.studentUid)
+        && validMarksHistoryAfter(id);
       allow delete: if isAdmin();
     }
 
     match /observation_mark_history/{id} {
-      allow read: if isAdmin() || (isFaculty() && resource.data.facultyUid == request.auth.uid);
-      allow create: if isFaculty()
-        && request.resource.data.facultyUid == request.auth.uid
-        && request.resource.data.updatedMarks is map;
+      allow read: if isAdmin()
+        || (isFaculty()
+          && resource.data.facultyUid == request.auth.uid
+          && exists(/databases/$(database)/documents/observation_marks/$(resource.data.marksId))
+          && marksSessionIsAuthorized(
+            get(/databases/$(database)/documents/observation_marks/$(resource.data.marksId)).data.sessionId,
+            get(/databases/$(database)/documents/observation_marks/$(resource.data.marksId)).data.studentUid
+          ));
+      allow create: if validMarksHistoryCreate(id);
       allow update, delete: if false;
     }
 

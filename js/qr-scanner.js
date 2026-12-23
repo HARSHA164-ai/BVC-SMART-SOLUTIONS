@@ -13,7 +13,9 @@ if(!params.has("sessionId") && window.Html5Qrcode){
         (decodedText)=>{
           try{
             const url=new URL(decodedText,location.origin);
-            if(url.pathname.endsWith("/checkin.html") && url.searchParams.get("sessionId") && url.searchParams.get("token")){
+            const isCheckinPage=url.pathname.endsWith("/checkin.html")||url.pathname==="/checkin";
+            const hasToken=url.searchParams.get("token")||new URLSearchParams(url.hash.slice(1)).get("token");
+            if(url.origin===location.origin && isCheckinPage && url.searchParams.get("sessionId") && hasToken){
               scanner.stop().then(()=>location.assign(url.href)).catch(()=>location.assign(url.href));
             }else{
               message.textContent="The scanned QR code is not a BVC lab attendance code.";

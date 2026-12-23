@@ -6,7 +6,16 @@ import { collection, getDocs, query, where, doc, getDoc } from "https://www.gsta
 async function start(){
   let session;
   try{session=await requireRole("student")}catch{return}
-  const {profile,db,auth}=session;
+  const {profile:accountProfile,db,auth}=session;
+  let studentProfile=accountProfile;
+  try{
+    const studentSnap=await getDoc(doc(db,"students",auth.currentUser.uid));
+    if(!studentSnap.exists())throw new Error("Your student academic profile is missing. Contact an administrator.");
+    studentProfile={...accountProfile,...studentSnap.data(),displayName:accountProfile.displayName||studentSnap.data().name};
+  }catch(error){
+    toast(error.message||"Your student profile could not be loaded.","error");
+  }
+  const profile=studentProfile;
   const sections=[
     {id:"overview",label:"Dashboard",icon:"layout-dashboard",render:overview},
     {id:"attendance",label:"My Attendance",icon:"clipboard-check",render:attendanceView},
@@ -31,8 +40,11 @@ async function start(){
     const records=attendance.docs?attendance.docs.map(d=>d.data()):[];
     const present=records.filter(r=>r.status==="present").length;
     const percent=records.length?Math.round(present/records.length*100):0;
-    const markRows=marks.docs?marks.docs.map(d=>d.data()):[];
-    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Welcome, ${escapeHtml(profile.displayName||"Student")}</h1><p>Track your laboratory attendance and performance.</p></div><button class="primary-action" id="scanQr">${icon("scan-line")}<span>Scan QR</span></button></div><div class="stats-grid">${statCard("Attendance",`${percent}%`,"pie-chart",percent<75?"Warning":"Live")}${statCard("Total Sessions",records.length,"calendar-days","Live")}${statCard("Present",present,"clipboard-check","Live")}${statCard("Latest Marks",markRows.length?`${markRows[markRows.length-1].total}/20`:"—","badge-check","Live")}</div>${percent<75&&records.length?`<div class="alert alert-warning" style="border-radius:12px">Your attendance is below the 75% warning threshold.</div>`:""}<div class="dashboard-grid"><section class="panel"><div class="panel-header"><h2>Attendance trend</h2></div><div class="empty-state"><strong>${records.length?"Personal attendance summary":"Awaiting attendance data"}</strong><span>${records.length?`${present} present across ${records.length} recorded sessions.`:"No attendance has been recorded yet."}</span></div></section><section class="panel"><div class="panel-header"><h2>Recent performance</h2></div><div class="empty-state"><strong>${markRows.length?"Latest assessment available":"No marks recorded"}</strong><span>${markRows.length?`Your latest result is ${markRows[markRows.length-1].total}/20.`:"Marks will appear after faculty evaluation."}</span></div></section></div>`;
+    const markRows=marks.docs?marks.docs.map(d=>d.data()).sort((left,right)=>{
+      const millis=(value)=>value?.toMillis?.()||0;
+      return millis(right.updatedAt||right.createdAt)-millis(left.updatedAt||left.createdAt);
+    }):[];
+    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Welcome, ${escapeHtml(profile.displayName||"Student")}</h1><p>Track your laboratory attendance and performance.</p></div><button class="primary-action" id="scanQr">${icon("scan-line")}<span>Scan QR</span></button></div><div class="stats-grid">${statCard("Attendance",`${percent}%`,"pie-chart",percent<75?"Warning":"Snapshot")}${statCard("Total Sessions",records.length,"calendar-days","Records")}${statCard("Present",present,"clipboard-check","Records")}${statCard("Latest Marks",markRows.length?`${markRows[0].total}/20`:"—","badge-check","Latest")}</div>${percent<75&&records.length?`<div class="alert alert-warning" style="border-radius:12px">Your attendance is below the 75% warning threshold.</div>`:""}<div class="dashboard-grid"><section class="panel"><div class="panel-header"><h2>Attendance trend</h2></div><div class="empty-state"><strong>${records.length?"Personal attendance summary":"Awaiting attendance data"}</strong><span>${records.length?`${present} present across ${records.length} recorded sessions.`:"No attendance has been recorded yet."}</span></div></section><section class="panel"><div class="panel-header"><h2>Recent performance</h2></div><div class="empty-state"><strong>${markRows.length?"Latest assessment available":"No marks recorded"}</strong><span>${markRows.length?`Your latest result is ${markRows[0].total}/20.`:"Marks will appear after faculty evaluation."}</span></div></section></div>`;
     document.getElementById("scanQr").addEventListener("click",()=>{toast("Open the camera-enabled QR page for a session check-in.","warning");location.href="checkin.html"});
   }
 
@@ -58,7 +70,11 @@ async function start(){
       const sessionIds=[...new Set(snap.docs.map(d=>d.data().sessionId).filter(Boolean))];
       const entries=await Promise.all(sessionIds.map(id=>getDoc(doc(db,"lab_sessions",id))));
       const sessionMap=new Map(entries.filter(s=>s.exists()).map(s=>[s.id,{id:s.id,...s.data()}]));
-      target.className="table-responsive";target.innerHTML=`<table class="data-table"><thead><tr><th>Session</th><th>Session code</th><th>Preparation</th><th>Execution</th><th>Code</th><th>Record</th><th>Viva</th><th>Total</th></tr></thead><tbody>${snap.docs.map(d=>{const r=d.data();const session=sessionMap.get(r.sessionId)||{};return`<tr><td><strong>${escapeHtml(session.subject||"Lab Session")}</strong></td><td><code>${escapeHtml(session.sessionCode||"—")}</code></td><td>${r.labPreparation}</td><td>${r.practicalExecution}</td><td>${r.code}</td><td>${r.record}</td><td>${r.viva}</td><td><strong>${r.total}/20</strong></td></tr>`}).join("")}</tbody></table>`;
+      const rows=snap.docs.map(d=>({id:d.id,...d.data()})).sort((left,right)=>{
+        const millis=(value)=>value?.toMillis?.()||0;
+        return millis(right.updatedAt||right.createdAt)-millis(left.updatedAt||left.createdAt);
+      });
+      target.className="table-responsive";target.innerHTML=`<table class="data-table"><thead><tr><th>Session</th><th>Session code</th><th>Preparation</th><th>Execution</th><th>Code</th><th>Record</th><th>Viva</th><th>Total</th></tr></thead><tbody>${rows.map(r=>{const session=sessionMap.get(r.sessionId)||{};return`<tr><td><strong>${escapeHtml(session.subject||"Lab Session")}</strong></td><td><code>${escapeHtml(session.sessionCode||"—")}</code></td><td>${r.labPreparation}</td><td>${r.practicalExecution}</td><td>${r.code}</td><td>${r.record}</td><td>${r.viva}</td><td><strong>${r.total}/20</strong></td></tr>`}).join("")}</tbody></table>`;
     }catch(error){document.getElementById("studentMarks").innerHTML=`<strong>Unable to load marks</strong><span>${escapeHtml(error.message)}</span>`}
   }
 
@@ -79,8 +95,14 @@ async function start(){
     }catch(error){document.getElementById("studentPc").innerHTML=`<strong>Unable to load allocation</strong><span>${escapeHtml(error.message)}</span>`}
   }
 
-  function profileView(){
-    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>My Profile</h1><p>Account and academic information.</p></div></div><div class="panel"><div class="form-grid"><div><label>Display name</label><input value="${escapeHtml(profile.displayName||"")}" readonly></div><div><label>Email</label><input value="${escapeHtml(profile.email||auth.currentUser.email||"")}" readonly></div><div><label>Role</label><input value="Student" readonly></div><div><label>Account status</label><input value="${profile.active===false?"Inactive":"Active"}" readonly></div><div class="full"><label>Batch</label><input value="${escapeHtml(profile.batchId||"Not assigned")}" readonly></div></div></div>`;
+  async function profileView(){
+    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>My Profile</h1><p>Account and academic information.</p></div></div><div class="panel"><div class="form-grid"><div><label>Display name</label><input value="${escapeHtml(profile.displayName||profile.name||"")}" readonly></div><div><label>Email</label><input value="${escapeHtml(profile.email||auth.currentUser.email||"")}" readonly></div><div><label>Student ID / roll number</label><input value="${escapeHtml(profile.studentId||"—")}" readonly></div><div><label>Department</label><input value="${escapeHtml(profile.department||"—")}" readonly></div><div><label>Year</label><input value="${escapeHtml(profile.year||"—")}" readonly></div><div><label>Semester</label><input value="${escapeHtml(profile.semester||"—")}" readonly></div><div><label>Role</label><input value="Student" readonly></div><div><label>Account status</label><input value="${profile.active===false?"Inactive":"Active"}" readonly></div><div class="full"><label>Batch</label><input id="studentBatchName" value="${escapeHtml(profile.batchId||"Not assigned")}" readonly></div></div></div>`;
+    if(profile.batchId){
+      try{
+        const batchSnap=await getDoc(doc(db,"batches",profile.batchId));
+        if(batchSnap.exists())document.getElementById("studentBatchName").value=`${batchSnap.data().name||profile.batchId} (${profile.batchId})`;
+      }catch(error){toast(error.message||"Batch details could not be loaded.","warning")}
+    }
   }
 }
 start();

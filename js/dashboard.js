@@ -29,6 +29,33 @@ export function renderShell(role, profile, sections, content) {
     </div>
     <div id="contentOverlay" aria-hidden="true"></div>`;
   if (window.lucide) lucide.createIcons();
+  const mainContent = document.getElementById("mainContent");
+  const globalSearch = document.getElementById("globalSearch");
+  const applyGlobalSearch = () => {
+    const term = globalSearch.value.trim().toLowerCase();
+    const userSearch = mainContent.querySelector("#userSearch");
+    if (userSearch) {
+      userSearch.value = term;
+      userSearch.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    mainContent.querySelectorAll(".data-table tbody tr").forEach((row) => {
+      if (row.closest("#userTable")) return;
+      row.style.display = !term || row.textContent.toLowerCase().includes(term) ? "" : "none";
+    });
+  };
+  globalSearch.setAttribute("aria-label", "Search the current dashboard section");
+  globalSearch.addEventListener("input", applyGlobalSearch);
+  let iconUpdateQueued = false;
+  const contentObserver = new MutationObserver(() => {
+    applyGlobalSearch();
+    if (iconUpdateQueued || !window.lucide) return;
+    iconUpdateQueued = true;
+    requestAnimationFrame(() => {
+      iconUpdateQueued = false;
+      lucide.createIcons();
+    });
+  });
+  contentObserver.observe(mainContent, { childList: true, subtree: true });
   document.getElementById("logoutButton").addEventListener("click", logout);
   const sidebar=document.getElementById("sidebar");
   const menuButton=document.getElementById("mobileMenu");

@@ -5,8 +5,57 @@ export function escapeHtml(value) {
 }
 
 export function csvEscape(value) {
-  const text = String(value ?? "");
+  const raw = String(value ?? "");
+  const text = /^[\u0000-\u0020]*[=+\-@]/.test(raw) ? `'${raw}` : raw;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+export function createQrToken() {
+  const bytes = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function hashQrToken(token) {
+  if (!globalThis.crypto?.subtle) throw new Error("Secure QR hashing is unavailable in this browser.");
+  const bytes = new TextEncoder().encode(token);
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function trapDialogFocus(backdrop, onEscape) {
+  const dialog = backdrop.querySelector('[role="dialog"]');
+  if (!dialog) throw new Error("Accessible dialog markup is missing.");
+  const previousFocus = document.activeElement;
+  const focusableSelector = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  const focusable = () => [...dialog.querySelectorAll(focusableSelector)].filter((element) => !element.hidden);
+  const onKeyDown = (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onEscape();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const items = focusable();
+    if (!items.length) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+    if (event.shiftKey && document.activeElement === items[0]) {
+      event.preventDefault();
+      items[items.length - 1].focus();
+    } else if (!event.shiftKey && document.activeElement === items[items.length - 1]) {
+      event.preventDefault();
+      items[0].focus();
+    }
+  };
+  document.addEventListener("keydown", onKeyDown);
+  (focusable()[0] || dialog).focus();
+  return () => {
+    document.removeEventListener("keydown", onKeyDown);
+    if (previousFocus instanceof HTMLElement && document.contains(previousFocus)) previousFocus.focus();
+  };
 }
 
 export function downloadCsv(filename, headers, rows) {
@@ -39,14 +88,16 @@ export function confirmAction(message) {
     backdrop.className = "modal-backdrop-custom";
     backdrop.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirmTitle"><div class="d-flex align-items-center gap-3 mb-3"><span class="stat-icon" style="color:var(--danger)">${icon("triangle-alert")}</span><h2 id="confirmTitle" class="mb-0">Confirm action</h2></div><p>${escapeHtml(message)}</p><div class="modal-actions"><button class="secondary-action" id="confirmCancel">Cancel</button><button class="primary-action" id="confirmAccept" style="background:var(--danger);border-color:var(--danger)"><span>End Session</span></button></div></div>`;
     document.body.appendChild(backdrop);
+    let stopFocusTrap;
     const close = (value) => {
+      stopFocusTrap?.();
       backdrop.remove();
       resolve(value);
     };
+    stopFocusTrap = trapDialogFocus(backdrop, () => close(false));
     backdrop.querySelector("#confirmCancel").addEventListener("click", () => close(false));
     backdrop.querySelector("#confirmAccept").addEventListener("click", () => close(true));
     backdrop.addEventListener("click", (event) => { if (event.target === backdrop) close(false); });
-    backdrop.querySelector("#confirmAccept").focus();
   });
 }
 

@@ -1,8 +1,8 @@
 import { requireRole } from "./guards.js";
 import { renderShell, statCard } from "./dashboard.js";
-import { escapeHtml, icon, toast, confirmAction, formatDate } from "./utils.js";
+import { escapeHtml, icon, toast, confirmAction, formatDate, trapDialogFocus } from "./utils.js";
 import { exportAttendance, exportMarks, loadAttendanceReportRows, loadMarksReportRows } from "./reports.js";
-import { collection, getCountFromServer, getDocs, addDoc, updateDoc, doc, serverTimestamp, query, orderBy, limit } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { collection, getCountFromServer, getDocs, addDoc, updateDoc, doc, serverTimestamp, query, orderBy, limit, writeBatch, Timestamp, where } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 async function count(db, name) {
   try { return (await getCountFromServer(collection(db, name))).data().count; } catch (error) { console.error(`Unable to count ${name}.`, error); return null; }
@@ -28,39 +28,69 @@ async function start() {
   overview();
 
   async function overview() {
-    const [students,faculty,batches,labs,pcs,sessionSnap,attendanceSnap,marksSnap] = await Promise.all([
-      count(db,"students"),count(db,"faculty"),count(db,"batches"),count(db,"labs"),count(db,"lab_pcs"),
-      getDocs(collection(db,"lab_sessions")).catch(error=>{console.error("Unable to load sessions.",error);return null;}),
-      getDocs(collection(db,"attendance")).catch(error=>{console.error("Unable to load attendance.",error);return null;}),
-      getDocs(collection(db,"observation_marks")).catch(error=>{console.error("Unable to load marks.",error);return null;})
-    ]);
-    const sessions=sessionSnap?.docs.map(d=>({id:d.id,...d.data()}))||[];
-    const attendance=attendanceSnap?.docs.map(d=>d.data())||[];
-    const marks=marksSnap?.docs.map(d=>d.data())||[];
-    const active=sessions.filter(r=>r.status==="active").length;
     const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
-    const todayAttendance=attendance.filter(r=>{
-      const date=r.recordedAt?.toDate?r.recordedAt.toDate():r.recordedAt?new Date(r.recordedAt):null;
-      if(!date||Number.isNaN(date.getTime()))return false;
-      return new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(date)===today;
-    }).length;
+    const dayStart=Timestamp.fromDate(new Date(`${today}T00:00:00+05:30`));
+    const nextDay=new Date(`${today}T00:00:00+05:30`);
+    nextDay.setDate(nextDay.getDate()+1);
+    const dayEnd=Timestamp.fromDate(nextDay);
+    let active="Unavailable", attendanceRows=null, recentRecords=[];
+    const [students,faculty,batches,labs,pcs,marks] = await Promise.all([
+      count(db,"students"),count(db,"faculty"),count(db,"batches"),count(db,"labs"),count(db,"lab_pcs"),
+      count(db,"observation_marks")
+    ]);
+    try{
+      const snap=await getDocs(query(collection(db,"lab_sessions"),where("status","==","active")));
+      const now=Date.now();
+      active=snap.docs.filter((item)=>{
+        const row=item.data();
+        return (row.startAt?.toMillis?.()||0)<=now&&(row.endAt?.toMillis?.()||0)>now;
+      }).length;
+    }catch(error){console.error("Unable to load current sessions.",error)}
+    try{
+      const snap=await getDocs(query(collection(db,"attendance"),where("recordedAt",">=",dayStart),where("recordedAt","<",dayEnd)));
+      attendanceRows=snap.docs.map((item)=>({id:item.id,...item.data()}));
+    }catch(error){console.error("Unable to load today's attendance.",error)}
+    const recentQueries=[
+      ["lab_sessions","createdAt","Session"],
+      ["attendance","recordedAt","Attendance"],
+      ["observation_marks","updatedAt","Marks"]
+    ];
+    const recentResults=await Promise.all(recentQueries.map(async([name,field,label])=>{
+      try{
+        const snap=await getDocs(query(collection(db,name),orderBy(field,"desc"),limit(5)));
+        return snap.docs.map((item)=>({type:label,id:item.id,...item.data()}));
+      }catch(error){console.error(`Unable to load recent ${name}.`,error);return []}
+    }));
+    recentRecords=recentResults.flat().sort((a,b)=>{
+      const date=(value)=>value?.toMillis?.()||0;
+      return date(b.createdAt||b.recordedAt||b.updatedAt)-date(a.createdAt||a.recordedAt||a.updatedAt);
+    }).slice(0,5);
+    const attendanceCounts={present:0,absent:0,late:0,excused:0};
+    attendanceRows?.forEach((row)=>{if(Object.prototype.hasOwnProperty.call(attendanceCounts,row.status))attendanceCounts[row.status]++});
+    const recentActivity=recentRecords.length?`<ul class="activity-list">${recentRecords.map((row)=>{
+      const title=row.type==="Session"?row.subject||row.sessionCode||"Lab session":row.type==="Attendance"?`${row.studentName||row.studentId||"Student"} — ${row.status||"recorded"}`:`Marks updated for ${row.studentUid||"student"}`;
+      const date=row.createdAt||row.recordedAt||row.updatedAt;
+      return `<li><span class="activity-dot"></span><div><strong>${escapeHtml(title)}</strong><small>${escapeHtml(row.type)} · ${escapeHtml(formatDate(date))}</small></div></li>`;
+    }).join("")}</ul>`:`<div class="empty-state"><strong>No recent activity</strong><span>Recent Firestore updates will appear here.</span></div>`;
     document.getElementById("mainContent").innerHTML = `
-      <div class="page-heading"><div><h1>Good morning, ${escapeHtml(profile.displayName || "Admin")}</h1><p>Here is what is happening across the laboratories today.</p></div><button class="primary-action" id="quickAdd">${icon("plus")}<span>Quick add</span></button></div>
+      <div class="page-heading"><div><h1>Welcome, ${escapeHtml(profile.displayName || "Admin")}</h1><p>Firestore snapshot for ${escapeHtml(today)} (Asia/Kolkata).</p></div><button class="primary-action" id="quickAdd">${icon("plus")}<span>Quick add</span></button></div>
       <div class="stats-grid">
-        ${statCard("Total Students",students,"graduation-cap","Live")}
-        ${statCard("Total Faculty",faculty,"users","Live")}
-        ${statCard("Total Batches",batches,"layers","Live")}
-        ${statCard("Laboratories",labs,"flask-conical","Live")}
-        ${statCard("Lab PCs",pcs,"monitor","Live")}
-        ${statCard("Active Sessions",active,"radio","Live")}
-        ${statCard("Today's Attendance",String(todayAttendance),"clipboard-check","Live")}
-        ${statCard("Observation Marks",String(marks.length),"badge-check","Live")}
+        ${statCard("Total Students",students??"Unavailable","graduation-cap","Snapshot")}
+        ${statCard("Total Faculty",faculty??"Unavailable","users","Snapshot")}
+        ${statCard("Total Batches",batches??"Unavailable","layers","Snapshot")}
+        ${statCard("Laboratories",labs??"Unavailable","flask-conical","Snapshot")}
+        ${statCard("Lab PCs",pcs??"Unavailable","monitor","Snapshot")}
+        ${statCard("Active Sessions",active,"radio","Now")}
+        ${statCard("Today's Attendance",attendanceRows===null?"Unavailable":String(attendanceRows.length),"clipboard-check","Today")}
+        ${statCard("Observation Marks",marks??"Unavailable","badge-check","Snapshot")}
       </div>
       <div class="dashboard-grid">
-        <section class="panel"><div class="panel-header"><h2>Attendance overview</h2><button>View report</button></div><div class="empty-state"><strong>Awaiting attendance data</strong><span>Real values will appear after sessions are recorded.</span></div></section>
-        <section class="panel"><div class="panel-header"><h2>Recent activity</h2><button>View all</button></div><div class="empty-state"><strong>No recent activity</strong><span>Live actions will appear here.</span></div></section>
+        <section class="panel"><div class="panel-header"><h2>Today's attendance</h2><button id="dashboardReport">View report</button></div>${attendanceRows===null?`<div class="empty-state"><strong>Attendance unavailable</strong><span>Check Firestore access and try again.</span></div>`:attendanceRows.length?`<div class="stats-grid compact-stats">${Object.entries(attendanceCounts).map(([status,value])=>statCard(status,value,"clipboard-check","Today")).join("")}</div>`:`<div class="empty-state"><strong>No attendance recorded today</strong><span>Real check-ins will appear after a session is active.</span></div>`}</section>
+        <section class="panel"><div class="panel-header"><h2>Recent activity</h2><button id="dashboardSessions">View sessions</button></div>${recentActivity}</section>
       </div>`;
     document.getElementById("quickAdd").addEventListener("click", () => openQuickAdd());
+    document.getElementById("dashboardReport").addEventListener("click",reports);
+    document.getElementById("dashboardSessions").addEventListener("click",()=>collectionView("lab_sessions","Lab Session"));
     if (window.lucide) lucide.createIcons();
   }
 
@@ -82,8 +112,16 @@ async function start() {
       }
       const rows = snap.docs.map((item) => ({ id:item.id, ...item.data() }));
       target.className = "table-responsive";
-      target.innerHTML = `<table class="data-table"><thead><tr><th>Name / ID</th><th>Details</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map((row) => `<tr><td><strong>${escapeHtml(row.name || row.displayName || row.pcNumber || row.subject || row.id)}</strong></td><td>${escapeHtml(row.email || row.sessionCode || row.code || row.location || row.status || "—")}</td><td><span class="status-pill ${row.active === false || row.status==="completed" || row.status==="cancelled" ? "status-inactive" : "status-active"}">${escapeHtml(row.status || (row.active === false ? "Inactive" : "Active"))}</span></td><td><button class="module-tab edit-row" data-id="${row.id}" data-name="${escapeHtml(row.name || row.displayName || row.subject || "")}">${icon("pencil")}<span>Edit</span></button></td></tr>`).join("")}</tbody></table>`;
+      target.innerHTML = `<table class="data-table"><thead><tr><th>Name / ID</th><th>Details</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map((row) => `<tr><td><strong>${escapeHtml(row.name || row.displayName || row.pcNumber || row.subject || row.id)}</strong>${collectionName==="batches"?`<br><small>ID: ${escapeHtml(row.id)}</small>`:""}</td><td>${escapeHtml(row.email || row.sessionCode || row.code || row.location || row.status || "—")}</td><td><span class="status-pill ${row.active === false || row.status==="completed" || row.status==="cancelled" ? "status-inactive" : "status-active"}">${escapeHtml(row.status || (row.active === false ? "Inactive" : "Active"))}</span></td><td>${collectionName==="lab_sessions"?`<span class="text-muted">Managed by Faculty</span>`:`<button class="module-tab edit-row" data-id="${row.id}">${icon("pencil")}<span>Edit</span></button>${collectionName==="batches"?`<button class="module-tab copy-batch-id" data-id="${escapeHtml(row.id)}" aria-label="Copy batch ID">${icon("copy")}<span>Copy ID</span></button>`:""}`}</td></tr>`).join("")}</tbody></table>`;
       target.querySelectorAll(".edit-row").forEach((button, index) => button.addEventListener("click", () => openRecordModal(collectionName,singular,rows[index].id,rows[index])));
+      target.querySelectorAll(".copy-batch-id").forEach((button) => button.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(button.dataset.id);
+          toast(`Batch ID copied: ${button.dataset.id}`);
+        } catch (error) {
+          toast(`Could not copy this batch ID: ${error.message}`, "error");
+        }
+      }));
       document.getElementById("tableSearch").addEventListener("input",(event) => {
         const term=event.target.value.toLowerCase();
         target.querySelectorAll("tbody tr").forEach((tr) => tr.style.display=tr.textContent.toLowerCase().includes(term)?"":"none");
@@ -91,10 +129,14 @@ async function start() {
     } catch (error) { target.className="empty-state";target.innerHTML=`<strong>Unable to load records</strong><span>${escapeHtml(error.message)}</span>`; }
   }
 
-  function openRecordModal(collectionName,singular,id=null,prefill={}) {
-    const fields = singular === "Student" || singular === "Faculty"
+  async function openRecordModal(collectionName,singular,id=null,prefill={}) {
+    let fields = singular === "Student" || singular === "Faculty"
       ? `<div><label>Name</label><input id="recordName" required maxlength="100"></div><div><label>Email</label><input id="recordEmail" type="email" required maxlength="254"></div><div><label>Roll / Staff ID</label><input id="recordCode" required maxlength="80"></div><div class="full"><label>Batch / Department</label><input id="recordBatch" required maxlength="100"></div>`
       : `<div><label>Name / Number</label><input id="recordName" required maxlength="100"></div><div><label>Code</label><input id="recordCode" required maxlength="80"></div><div class="full"><label>Details</label><textarea id="recordDetails" maxlength="1000"></textarea></div>`;
+    if (collectionName === "lab_pcs") {
+      const labs = await getDocs(collection(db, "labs"));
+      fields = `<div><label>Readable PC number</label><input id="recordName" required maxlength="40"></div><div><label>Laboratory</label><select id="pcLab" required><option value="">Select laboratory</option>${labs.docs.map((lab) => `<option value="${escapeHtml(lab.id)}">${escapeHtml(lab.data().name||lab.data().labNumber||lab.id)}</option>`).join("")}</select></div><div><label>PC status</label><select id="pcStatus" ${prefill.status==="occupied"?"disabled":""}><option value="available">Available</option><option value="maintenance">Maintenance</option>${prefill.status==="occupied"?'<option value="occupied" selected>Occupied</option>':""}</select></div><div><label>Details</label><input id="recordDetails" maxlength="1000"></div>`;
+    }
     openModal(`Add ${singular}`,fields,async () => {
       const readField = (fieldId,label,required=false) => {
         const field=document.getElementById(fieldId);
@@ -109,7 +151,7 @@ async function start() {
       };
       const payload={
         name:readField("recordName","Name",true),
-        code:readField("recordCode","Code",true),
+        code:collectionName==="lab_pcs"?"":readField("recordCode","Code",true),
         active:id ? prefill.active !== false : true,
         updatedAt:serverTimestamp()
       };
@@ -120,7 +162,36 @@ async function start() {
       if (batchId !== undefined) payload.batchId=batchId;
       if (details !== undefined) payload.details=details;
 
-      if (id) await updateDoc(doc(db,collectionName,id),payload);
+      if (collectionName === "lab_pcs") {
+        const labId=readField("pcLab","Laboratory",true);
+        const status=document.getElementById("pcStatus").value;
+        if(id&&prefill.status==="occupied"&&labId!==prefill.labId)throw new Error("An occupied PC cannot be moved to another laboratory.");
+        const pcPayload={
+          pcNumber:payload.name,
+          labId,
+          status:id&&prefill.status==="occupied"?"occupied":status,
+          details:details||"",
+          updatedAt:serverTimestamp(),
+          ...(id?{}:{currentSessionId:null,currentStudentUid:null,createdAt:serverTimestamp()})
+        };
+        if(id)await updateDoc(doc(db,"lab_pcs",id),pcPayload);
+        else await addDoc(collection(db,"lab_pcs"),pcPayload);
+      } else if(collectionName === "batches") {
+        const active=payload.active;
+        const batchData={...payload,active,updatedAt:serverTimestamp()};
+        const registrationData={name:payload.name,code:payload.code,active};
+        const batch=writeBatch(db);
+        let batchId=id;
+        if(id)batch.update(doc(db,"batches",id),batchData);
+        else{
+          const batchRef=doc(collection(db,"batches"));
+          batchId=batchRef.id;
+          batch.set(batchRef,{...batchData,createdAt:serverTimestamp()});
+        }
+        batch.set(doc(db,"registration_batches",batchId),registrationData);
+        await batch.commit();
+        if(!id)toast(`Batch created. Generated ID: ${batchId}`);
+      } else if (id) await updateDoc(doc(db,collectionName,id),payload);
       else {
         if (singular === "Student" || singular === "Faculty") {
           throw new Error("Create the Firebase Authentication account first, then add its profile using the account UID.");
@@ -132,7 +203,7 @@ async function start() {
       await collectionView(collectionName,singular);
     });
     for (const [fieldId,value] of Object.entries({
-      recordName:prefill.name,
+      recordName:collectionName==="lab_pcs"?prefill.pcNumber:prefill.name,
       recordCode:prefill.code,
       recordEmail:prefill.email,
       recordBatch:prefill.batchId,
@@ -140,6 +211,12 @@ async function start() {
     })) {
       const field=document.getElementById(fieldId);
       if (field && value !== undefined && value !== null) field.value=value;
+    }
+    if(collectionName==="lab_pcs"){
+      const labSelect=document.getElementById("pcLab");
+      const statusSelect=document.getElementById("pcStatus");
+      if(labSelect&&prefill.labId)labSelect.value=prefill.labId;
+      if(statusSelect)statusSelect.value=prefill.status==="occupied"?"occupied":prefill.status||"available";
     }
   }
 
@@ -244,7 +321,7 @@ async function start() {
     document.getElementById("departmentFilter").onchange=applyFilters;
     document.getElementById("batchFilter").onchange=applyFilters;
     target.querySelectorAll(".view-user").forEach(b=>b.addEventListener("click",()=>viewUser(rows.find(r=>r.id===b.dataset.id))));
-    target.querySelectorAll(".edit-user").forEach(b=>b.addEventListener("click",()=>editUser(rows.find(r=>r.id===b.dataset.id))));
+    target.querySelectorAll(".edit-user").forEach(b=>b.addEventListener("click",()=>editUser(rows.find(r=>r.id===b.dataset.id)).catch(error=>toast(error.message||"Could not open user editor.","error"))));
     target.querySelectorAll(".role-user").forEach(b=>b.addEventListener("click",()=>changeUserRole(rows.find(r=>r.id===b.dataset.id))));
     target.querySelectorAll(".status-user").forEach(b=>b.addEventListener("click",()=>toggleUserStatus(rows.find(r=>r.id===b.dataset.id))));
     target.querySelectorAll(".delete-user").forEach(b=>b.addEventListener("click",()=>deleteUserLifecycle(rows.find(r=>r.id===b.dataset.id))));
@@ -256,18 +333,31 @@ async function start() {
     openModal("View User",`<div><label>User name</label><input value="${escapeHtml(row.displayName||p.name||"—")}" readonly></div><div><label>Email</label><input value="${escapeHtml(row.email||p.email||"—")}" readonly></div><div><label>Role</label><input value="${escapeHtml(row.role||"—")}" readonly></div><div><label>Status</label><input value="${row.active===false?"Inactive":"Active"}" readonly></div><div><label>Student / Faculty ID</label><input value="${escapeHtml(p.studentId||p.facultyId||p.staffId||"—")}" readonly></div><div><label>Department</label><input value="${escapeHtml(p.department||row.department||"—")}" readonly></div><div class="full"><label>Batch</label><input value="${escapeHtml(p.batchId||row.batchId||"—")}" readonly></div><div class="full"><label>Registration date</label><input value="${escapeHtml(formatDate(row.createdAt))}" readonly></div>`,async()=>{});
   }
 
-  function editUser(row) {
+  async function editUser(row) {
     const p=row.profile||{};
-    openModal("Edit User",`<div><label>Full name</label><input id="editName" value="${escapeHtml(row.displayName||p.name||"")}" maxlength="100"></div><div><label>Department</label><input id="editDepartment" value="${escapeHtml(p.department||row.department||"")}" maxlength="100"></div><div><label>Student / Faculty ID</label><input id="editCode" value="${escapeHtml(p.studentId||p.facultyId||p.staffId||"")}" maxlength="80"></div><div><label>Batch</label><input id="editBatch" value="${escapeHtml(p.batchId||row.batchId||"")}" maxlength="80"></div><div class="full"><label>Phone number</label><input id="editPhone" value="${escapeHtml(p.phone||row.phone||"")}" maxlength="30"></div><div class="full"><span class="alert alert-warning d-block">Email changes require Firebase Authentication reauthentication or an Administrator SDK. The email in this form is read-only.</span><input value="${escapeHtml(row.email||p.email||"")}" readonly aria-label="Email address"></div>`,async()=>{
+    let assignments="";
+    if(row.role==="faculty"){
+      const [batchSnap,labSnap]=await Promise.all([getDocs(collection(db,"batches")),getDocs(collection(db,"labs"))]);
+      const assignedBatches=p.assignedBatchIds||p.assignedBatches||[];
+      const assignedLabs=p.assignedLabIds||p.assignedLabs||[];
+      assignments=`<div class="full"><label for="assignedBatchIds">Assigned batches</label><select id="assignedBatchIds" multiple size="4" aria-describedby="assignmentHelp">${batchSnap.docs.map(d=>`<option value="${escapeHtml(d.id)}" ${assignedBatches.includes(d.id)?"selected":""}>${escapeHtml(d.data().name||d.id)}</option>`).join("")}</select></div><div class="full"><label for="assignedLabIds">Assigned laboratories</label><select id="assignedLabIds" multiple size="4" aria-describedby="assignmentHelp">${labSnap.docs.map(d=>`<option value="${escapeHtml(d.id)}" ${assignedLabs.includes(d.id)?"selected":""}>${escapeHtml(d.data().name||d.data().labNumber||d.id)}</option>`).join("")}</select><small id="assignmentHelp">Hold Ctrl (Windows) or Command (Mac) to select multiple items.</small></div>`;
+    }
+    openModal("Edit User",`<div><label>Full name</label><input id="editName" value="${escapeHtml(row.displayName||p.name||"")}" maxlength="100"></div><div><label>Department</label><input id="editDepartment" value="${escapeHtml(p.department||row.department||"")}" maxlength="100"></div><div><label>Student / Faculty ID</label><input id="editCode" value="${escapeHtml(p.studentId||p.facultyId||p.staffId||"")}" maxlength="80"></div><div><label>Batch</label><input id="editBatch" value="${escapeHtml(p.batchId||row.batchId||"")}" maxlength="80"></div>${assignments}<div class="full"><label>Phone number</label><input id="editPhone" value="${escapeHtml(p.phone||row.phone||"")}" maxlength="30"></div><div class="full"><span class="alert alert-warning d-block">Email changes require Firebase Authentication reauthentication or an Administrator SDK. The email in this form is read-only.</span><input value="${escapeHtml(row.email||p.email||"")}" readonly aria-label="Email address"></div>`,async()=>{
       const name=document.getElementById("editName").value.trim(),department=document.getElementById("editDepartment").value.trim(),code=document.getElementById("editCode").value.trim(),batch=document.getElementById("editBatch").value.trim(),phone=document.getElementById("editPhone").value.trim();
       if(!name)throw new Error("Full name is required.");
-      await updateDoc(doc(db,"users",row.id),{displayName:name,department:department||null,batchId:batch||null,phone:phone||null,updatedAt:serverTimestamp()});
+      const userBatch=writeBatch(db);
+      userBatch.update(doc(db,"users",row.id),{displayName:name,department:department||null,batchId:batch||null,phone:phone||null,updatedAt:serverTimestamp()});
       const profileCollection=row.role==="faculty"?"faculty":row.role==="student"?"students":null;
       if(profileCollection){
         const profilePayload={name,department:department||"",batchId:batch||"",phone:phone||"",updatedAt:serverTimestamp()};
         if(row.role==="faculty")profilePayload.facultyId=code||p.facultyId||p.staffId||"";else profilePayload.studentId=code||p.studentId||"";
-        await updateDoc(doc(db,profileCollection,row.id),profilePayload);
+        if(row.role==="faculty"){
+          profilePayload.assignedBatchIds=[...document.getElementById("assignedBatchIds").selectedOptions].map(option=>option.value);
+          profilePayload.assignedLabIds=[...document.getElementById("assignedLabIds").selectedOptions].map(option=>option.value);
+        }
+        userBatch.set(doc(db,profileCollection,row.id),{...profilePayload,active:row.active!==false,createdAt:p.createdAt||serverTimestamp()},{merge:true});
       }
+      await userBatch.commit();
       toast("User updated successfully.");
       await userManagement();
     });
@@ -298,9 +388,11 @@ async function start() {
       if(activeAdmins.length<=1){toast("Cannot deactivate the application's last active administrator.","error");return;}
     }
     openModal(active?"Deactivate User":"Activate User",`<div class="full"><label>User</label><input value="${escapeHtml(row.displayName||row.email||row.id)}" readonly></div><div class="full"><p>${active?"This account will lose application access immediately.":"This account will regain application access when reactivated."}</p></div>`,async()=>{
-      await updateDoc(doc(db,"users",row.id),{active:!active,updatedAt:serverTimestamp()});
+      const updates=writeBatch(db);
+      updates.update(doc(db,"users",row.id),{active:!active,updatedAt:serverTimestamp()});
       const profileCollection=row.role==="faculty"?"faculty":row.role==="student"?"students":null;
-      if(profileCollection)await updateDoc(doc(db,profileCollection,row.id),{active:!active,updatedAt:serverTimestamp()});
+      if(profileCollection&&row.profile)updates.update(doc(db,profileCollection,row.id),{active:!active,updatedAt:serverTimestamp()});
+      await updates.commit();
       toast(active?"User deactivated successfully.":"User activated successfully.");
       await userManagement();
     });
@@ -313,9 +405,11 @@ async function start() {
     );
     if(!confirmed)return;
     try{
-      await updateDoc(doc(db,"users",row.id),{active:false,deletedAt:serverTimestamp(),deletedBy:auth.currentUser.uid,updatedAt:serverTimestamp()});
+      const updates=writeBatch(db);
+      updates.update(doc(db,"users",row.id),{active:false,deletedAt:serverTimestamp(),deletedBy:auth.currentUser.uid,updatedAt:serverTimestamp()});
       const profileCollection=row.role==="faculty"?"faculty":row.role==="student"?"students":null;
-      if(profileCollection)await updateDoc(doc(db,profileCollection,row.id),{active:false,deletedAt:serverTimestamp(),deletedBy:auth.currentUser.uid,updatedAt:serverTimestamp()});
+      if(profileCollection&&row.profile)updates.update(doc(db,profileCollection,row.id),{active:false,deletedAt:serverTimestamp(),deletedBy:auth.currentUser.uid,updatedAt:serverTimestamp()});
+      await updates.commit();
       toast("User deactivated securely. A trusted administrator must delete the Firebase Auth account separately.");
       await userManagement();
     }catch(error){toast(error.message||"The user lifecycle operation failed.","error");}
@@ -344,19 +438,58 @@ async function start() {
       }catch(error){toast(error.message||"Could not export marks.","error");}
     });
   }
-  function analytics() {
-    document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Analytics</h1><p>Institution-wide trends and performance.</p></div></div><div class="dashboard-grid"><section class="panel"><div class="panel-header"><h2>Batch-wise attendance</h2></div><div class="empty-state"><strong>Awaiting live attendance data</strong></div></section><section class="panel"><div class="panel-header"><h2>PC utilization</h2></div><div class="empty-state"><strong>Awaiting live allocation data</strong></div></section></div>`;
+  async function analytics() {
+    const main=document.getElementById("mainContent");
+    main.innerHTML=`<div class="page-heading"><div><h1>Analytics</h1><p>Aggregates from the current authorized Firestore records.</p></div></div><div id="analyticsData" class="empty-state">Loading analytics...</div>`;
+    try{
+      const [batchSnap,attendanceSnap,pcSnap,marksSnap]=await Promise.all([
+        getDocs(collection(db,"batches")),
+        getDocs(collection(db,"attendance")),
+        getDocs(collection(db,"lab_pcs")),
+        getDocs(collection(db,"observation_marks"))
+      ]);
+      const batchNames=new Map(batchSnap.docs.map((item)=>[item.id,item.data().name||item.id]));
+      const attendanceByBatch=new Map();
+      attendanceSnap.docs.forEach((item)=>{
+        const row=item.data(),batchId=row.batchId||"Unassigned";
+        const counts=attendanceByBatch.get(batchId)||{total:0,present:0,absent:0,late:0,excused:0};
+        counts.total++;
+        if(Object.prototype.hasOwnProperty.call(counts,row.status))counts[row.status]++;
+        attendanceByBatch.set(batchId,counts);
+      });
+      const pcByLab=new Map();
+      pcSnap.docs.forEach((item)=>{
+        const row=item.data(),labId=row.labId||"Unassigned";
+        const counts=pcByLab.get(labId)||{total:0,available:0,occupied:0,maintenance:0};
+        counts.total++;
+        if(Object.prototype.hasOwnProperty.call(counts,row.status))counts[row.status]++;
+        pcByLab.set(labId,counts);
+      });
+      const marks=marksSnap.docs.map((item)=>item.data()).filter((row)=>Number.isFinite(row.total));
+      const average=marks.length?marks.reduce((sum,row)=>sum+row.total,0)/marks.length:null;
+      const attendanceRows=[...attendanceByBatch.entries()].map(([batchId,row])=>`<tr><td>${escapeHtml(batchNames.get(batchId)||batchId)}</td><td>${row.total}</td><td>${row.present}</td><td>${row.absent}</td><td>${row.late}</td><td>${row.excused}</td></tr>`).join("");
+      const pcRows=[...pcByLab.entries()].map(([labId,row])=>`<tr><td>${escapeHtml(labId)}</td><td>${row.total}</td><td>${row.available}</td><td>${row.occupied}</td><td>${row.maintenance}</td></tr>`).join("");
+      document.getElementById("analyticsData").className="";
+      document.getElementById("analyticsData").innerHTML=`<div class="stats-grid">${statCard("Attendance records",attendanceSnap.size,"clipboard-check","All records")}${statCard("Assessed students",marks.length,"badge-check","All records")}${statCard("Average marks",average===null?"—":`${average.toFixed(1)}/20`,"chart-no-axes-combined","Recorded marks")}</div><div class="dashboard-grid"><section class="panel"><div class="panel-header"><h2>Batch-wise attendance</h2></div>${attendanceRows?`<div class="table-responsive"><table class="data-table"><thead><tr><th>Batch</th><th>Total</th><th>Present</th><th>Absent</th><th>Late</th><th>Excused</th></tr></thead><tbody>${attendanceRows}</tbody></table></div>`:`<div class="empty-state"><strong>No attendance records yet</strong></div>`}</section><section class="panel"><div class="panel-header"><h2>PC utilization by lab</h2></div>${pcRows?`<div class="table-responsive"><table class="data-table"><thead><tr><th>Lab ID</th><th>Total</th><th>Available</th><th>Occupied</th><th>Maintenance</th></tr></thead><tbody>${pcRows}</tbody></table></div>`:`<div class="empty-state"><strong>No PC records yet</strong></div>`}</section></div>`;
+    }catch(error){
+      const target=document.getElementById("analyticsData");
+      target.className="empty-state";
+      target.innerHTML=`${icon("triangle-alert")}<strong>Analytics could not be loaded</strong><span>${escapeHtml(error.message||"Check Firestore permissions and retry.")}</span>`;
+    }
   }
 
   function openModal(title,fields,onSave) {
     const backdrop=document.createElement("div");backdrop.className="modal-backdrop-custom";
-    backdrop.innerHTML=`<div class="modal-card"><h2>${escapeHtml(title)}</h2><div class="form-grid">${fields}</div><div class="modal-actions"><button class="secondary-action" id="cancelModal">Cancel</button><button class="primary-action" id="saveModal"><span>Save</span></button></div></div>`;
+    backdrop.innerHTML=`<div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle" tabindex="-1"><h2 id="adminModalTitle">${escapeHtml(title)}</h2><div class="form-grid">${fields}</div><div class="modal-actions"><button class="secondary-action" id="cancelModal">Cancel</button><button class="primary-action" id="saveModal"><span>Save</span></button></div></div>`;
     document.body.appendChild(backdrop);
-    backdrop.querySelector("#cancelModal").addEventListener("click",()=>backdrop.remove());
-    backdrop.addEventListener("click",(event)=>{if(event.target===backdrop)backdrop.remove()});
+    let stopFocusTrap;
+    const closeModal=()=>{stopFocusTrap?.();backdrop.remove()};
+    stopFocusTrap=trapDialogFocus(backdrop,closeModal);
+    backdrop.querySelector("#cancelModal").addEventListener("click",closeModal);
+    backdrop.addEventListener("click",(event)=>{if(event.target===backdrop)closeModal()});
     backdrop.querySelector("#saveModal").addEventListener("click",async()=>{
       const button=backdrop.querySelector("#saveModal");button.disabled=true;
-      try{await onSave();backdrop.remove()}catch(error){toast(error.message,"error");button.disabled=false}
+      try{await onSave();closeModal()}catch(error){toast(error.message,"error");button.disabled=false}
     });
   }
 }

@@ -3,5 +3,10 @@
   "hosting":{
     "public":".",
     "ignore":["firebase.json","**/.*","**/node_modules/**","README.md"]
+  },
+  "emulators":{
+    "firestore":{"port":8080},
+    "auth":{"port":9099},
+    "ui":{"enabled":false}
   }
 }

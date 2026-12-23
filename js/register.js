@@ -1,6 +1,7 @@
 import { createUserWithEmailAndPassword, deleteUser } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { doc, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { collection, doc, getDocs, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { auth, db, isFirebaseConfigured } from "./firebase-config.js";
+import { escapeHtml } from "./utils.js";
 
 const form = document.getElementById("registrationForm");
 const alertBox = document.getElementById("registrationAlert");
@@ -30,6 +31,30 @@ function validateForm() {
   if (!form.reportValidity()) return false;
   return true;
 }
+
+async function loadRegistrationBatches() {
+  const select = document.getElementById("batchId");
+  if (!isFirebaseConfigured() || !db) {
+    select.innerHTML = '<option value="">Registration unavailable</option>';
+    return;
+  }
+  try {
+    const snapshot = await getDocs(collection(db, "registration_batches"));
+    const batches = snapshot.docs
+      .filter((item) => item.data().active === true)
+      .map((item) => ({ id: item.id, ...item.data() }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+    select.innerHTML = batches.length
+      ? `<option value="">Select your batch</option>${batches.map((batch) => `<option value="${escapeHtml(batch.id)}">${escapeHtml(batch.name)} (${escapeHtml(batch.code)})</option>`).join("")}`
+      : '<option value="">No batches are open for registration</option>';
+  } catch (error) {
+    console.error("Could not load registration batches.", error);
+    select.innerHTML = '<option value="">Batches could not be loaded</option>';
+    showAlert("Available batches could not be loaded. Please try again later or contact your administrator.");
+  }
+}
+
+loadRegistrationBatches();
 
 document.querySelectorAll("[data-toggle-password]").forEach((button) => {
   button.addEventListener("click", () => {
@@ -81,6 +106,7 @@ form.addEventListener("submit", async (event) => {
       active: true,
       displayName: fullName,
       email: authEmail,
+      batchId,
       createdAt
     });
     batch.set(doc(db, "students", credential.user.uid), {

@@ -9,40 +9,67 @@ function personLabel(profile, fallback) {
   return profile?.name || profile?.displayName || fallback || "";
 }
 
-async function reportLookups(db, rows, facultyUid) {
-  const [studentsSnap, sessionsSnap, facultySnap] = await Promise.all([
-    getDocs(collection(db, "students")),
-    facultyUid
-      ? getDocs(query(collection(db, "lab_sessions"), where("facultyUid", "==", facultyUid)))
-      : getDocs(collection(db, "lab_sessions")),
-    facultyUid
-      ? getDoc(doc(db, "faculty", facultyUid))
-      : getDocs(collection(db, "faculty"))
-  ]);
-  const students = new Map(documentRows(studentsSnap).map((item) => [item.id, item]));
-  const sessions = new Map(documentRows(sessionsSnap).map((item) => [item.id, item]));
-  const facultyRows = facultyUid
-    ? (facultySnap.exists() ? [{ id: facultyUid, ...facultySnap.data() }] : [])
-    : documentRows(facultySnap);
-  const faculty = new Map(facultyRows.map((item) => [item.id, item]));
-
-  for (const row of rows) {
-    const uid = row.studentUid || row.uid;
-    if (uid && !students.has(uid)) {
-      const snap = await getDoc(doc(db, "students", uid));
-      if (snap.exists()) students.set(uid, { id: uid, ...snap.data() });
-    }
+async function reportContext(db, facultyUid) {
+  if (!facultyUid) {
+    const [studentsSnap, sessionsSnap, facultySnap] = await Promise.all([
+      getDocs(collection(db, "students")),
+      getDocs(collection(db, "lab_sessions")),
+      getDocs(collection(db, "faculty"))
+    ]);
+    return {
+      students: new Map(documentRows(studentsSnap).map((item) => [item.id, item])),
+      sessions: new Map(documentRows(sessionsSnap).map((item) => [item.id, item])),
+      faculty: new Map(documentRows(facultySnap).map((item) => [item.id, item]))
+    };
   }
-  return { students, sessions, faculty };
+
+  const facultySnap = await getDoc(doc(db, "faculty", facultyUid));
+  if (!facultySnap.exists()) throw new Error("Faculty assignments are unavailable; reports cannot be scoped safely.");
+  const assignment = facultySnap.data();
+  const batchIds = [...new Set((Array.isArray(assignment.assignedBatchIds)
+    ? assignment.assignedBatchIds
+    : Array.isArray(assignment.assignedBatches) ? assignment.assignedBatches : [])
+    .filter((value) => typeof value === "string" && value))];
+  const labIds = [...new Set((Array.isArray(assignment.assignedLabIds)
+    ? assignment.assignedLabIds
+    : Array.isArray(assignment.assignedLabs) ? assignment.assignedLabs : [])
+    .filter((value) => typeof value === "string" && value))];
+  const sessionSnaps = await Promise.all(batchIds.flatMap((batchId) => labIds.map((labId) =>
+    getDocs(query(
+      collection(db, "lab_sessions"),
+      where("facultyUid", "==", facultyUid),
+      where("batchId", "==", batchId),
+      where("labId", "==", labId)
+    )))));
+  const sessions = new Map(sessionSnaps.flatMap(documentRows).map((item) => [item.id, item]));
+  const studentSnaps = await Promise.all(batchIds.map((batchId) =>
+    getDocs(query(collection(db, "students"), where("batchId", "==", batchId)))));
+  return {
+    students: new Map(studentSnaps.flatMap(documentRows).map((item) => [item.id, item])),
+    sessions,
+    faculty: new Map([[facultyUid, { id: facultyUid, ...assignment }]])
+  };
+}
+
+async function loadReportRows(db, collectionName, facultyUid, context, includeBatch) {
+  if (!facultyUid) return documentRows(await getDocs(collection(db, collectionName)));
+  const queries = [...context.sessions.values()].map((session) => {
+    const filters = [
+      where("facultyUid", "==", facultyUid),
+      where("sessionId", "==", session.id)
+    ];
+    if (includeBatch) filters.push(where("batchId", "==", session.batchId));
+    return getDocs(query(collection(db, collectionName), ...filters));
+  });
+  const snapshots = await Promise.all(queries);
+  return [...new Map(snapshots.flatMap(documentRows).map((item) => [item.id, item])).values()];
 }
 
 export async function loadAttendanceReportRows(db, facultyUid = null) {
-  const attendanceQuery = facultyUid
-    ? query(collection(db, "attendance"), where("facultyUid", "==", facultyUid))
-    : collection(db, "attendance");
-  const rows = documentRows(await getDocs(attendanceQuery));
+  const context = await reportContext(db, facultyUid);
+  const rows = await loadReportRows(db, "attendance", facultyUid, context, true);
   if (!rows.length) return [];
-  const { students, sessions, faculty } = await reportLookups(db, rows, facultyUid);
+  const { students, sessions, faculty } = context;
 
   return rows.map((row) => {
     const student = students.get(row.studentUid || row.uid);
@@ -66,12 +93,10 @@ export async function loadAttendanceReportRows(db, facultyUid = null) {
 }
 
 export async function loadMarksReportRows(db, facultyUid = null) {
-  const marksQuery = facultyUid
-    ? query(collection(db, "observation_marks"), where("facultyUid", "==", facultyUid))
-    : collection(db, "observation_marks");
-  const rows = documentRows(await getDocs(marksQuery));
+  const context = await reportContext(db, facultyUid);
+  const rows = await loadReportRows(db, "observation_marks", facultyUid, context, false);
   if (!rows.length) return [];
-  const { students, sessions, faculty } = await reportLookups(db, rows, facultyUid);
+  const { students, sessions, faculty } = context;
 
   return rows.map((row) => {
     const student = students.get(row.studentUid || row.uid);
