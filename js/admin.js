@@ -1,7 +1,7 @@
 import { requireRole } from "./guards.js";
 import { renderShell, statCard } from "./dashboard.js";
 import { escapeHtml, icon, toast, confirmAction, formatDate } from "./utils.js";
-import { exportAttendance, exportMarks } from "./reports.js";
+import { exportAttendance, exportMarks, loadAttendanceReportRows, loadMarksReportRows } from "./reports.js";
 import { collection, getCountFromServer, getDocs, addDoc, updateDoc, doc, serverTimestamp, query, orderBy, limit } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 async function count(db, name) {
@@ -147,12 +147,13 @@ async function start() {
     document.getElementById("mainContent").innerHTML = `
       <div class="page-heading"><div><h1>User Management</h1><p>View and securely manage registered application users.</p></div></div>
       <div class="stats-grid" id="userStats"><div class="stat-card"><strong>—</strong><span>Loading users</span></div></div>
-      <div class="data-panel">
-        <div class="table-toolbar">
+      <div class="data-panel user-management-panel">
+      <div class="table-toolbar user-management-toolbar">
           <div class="search-control">${icon("search")}<input id="userSearch" placeholder="Search name or email..."></div>
-          <div class="d-flex flex-wrap gap-2">
+        <div class="user-filter-controls">
             <select id="roleFilter" class="form-select form-select-sm" aria-label="Filter by role"><option value="">All roles</option><option value="student">Student</option><option value="faculty">Faculty</option><option value="admin">Admin</option></select>
             <select id="statusFilter" class="form-select form-select-sm" aria-label="Filter by status"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+          <select id="departmentFilter" class="form-select form-select-sm" aria-label="Filter by department"><option value="">All departments</option></select>
             <select id="batchFilter" class="form-select form-select-sm" aria-label="Filter by batch"><option value="">All batches</option></select>
           </div>
         </div>
@@ -191,6 +192,8 @@ async function start() {
         statCard("Active",counts.active,"circle-check","Live")+
         statCard("Inactive",counts.inactive,"circle-slash","Live");
 
+      const departments=[...new Set(rows.map(r=>r.profile?.department||r.department).filter(Boolean))].sort();
+      document.getElementById("departmentFilter").insertAdjacentHTML("beforeend",departments.map(d=>`<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join(""));
       const batches=[...new Set(rows.map(r=>r.profile?.batchId||r.batchId).filter(Boolean))].sort();
       document.getElementById("batchFilter").insertAdjacentHTML("beforeend",batches.map(b=>`<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join(""));
       renderUserRows(rows);
@@ -205,27 +208,40 @@ async function start() {
   function renderUserRows(rows) {
     const target=document.getElementById("userTable");
     if(!rows.length){target.className="empty-state";target.innerHTML=`${icon("users")}<strong>No users found</strong><span>Try changing the search or filters.</span>`;if(window.lucide)lucide.createIcons();return}
-    target.className="table-responsive";
-    target.innerHTML=`<table class="data-table"><thead><tr><th>User name</th><th>Email</th><th>Student / Faculty ID</th><th>Role</th><th>Department</th><th>Batch</th><th>Status</th><th>Registered</th><th>Actions</th></tr></thead><tbody>${rows.map(r=>{
+    const userAttributes=(r,p)=>`data-user-record data-name="${escapeHtml(r.displayName||p.name||"").toLowerCase()}" data-email="${escapeHtml(r.email||p.email||"").toLowerCase()}" data-role="${escapeHtml(r.role||"")}" data-status="${r.active===false?"inactive":"active"}" data-department="${escapeHtml(p.department||r.department||"")}" data-batch="${escapeHtml(p.batchId||r.batchId||"")}"`;
+    const actions=(r)=>`<div class="table-actions user-actions"><button class="module-tab view-user" data-id="${r.id}" title="View user" aria-label="View user">${icon("eye")}<span>View</span></button><button class="module-tab edit-user" data-id="${r.id}" title="Edit user" aria-label="Edit user">${icon("pencil")}<span>Edit</span></button><button class="module-tab role-user" data-id="${r.id}" title="Change role" aria-label="Change role">${icon("user-cog")}<span>Role</span></button><button class="module-tab status-user" data-id="${r.id}" title="${r.active===false?"Activate":"Deactivate"}" aria-label="${r.active===false?"Activate":"Deactivate"} user">${icon(r.active===false?"circle-check":"circle-slash")}<span>${r.active===false?"Activate":"Deactivate"}</span></button><button class="module-tab danger-row delete-user" data-id="${r.id}" title="Delete or deactivate user" aria-label="Delete or deactivate user">${icon("trash-2")}<span>Delete</span></button></div>`;
+    const tableRows=rows.map(r=>{
       const p=r.profile||{};
-      return `<tr data-name="${escapeHtml(r.displayName||p.name||"").toLowerCase()}" data-email="${escapeHtml(r.email||p.email||"").toLowerCase()}" data-role="${escapeHtml(r.role||"")}" data-status="${r.active===false?"inactive":"active"}" data-batch="${escapeHtml(p.batchId||r.batchId||"")}">
+      const attrs=userAttributes(r,p);
+      return `<tr ${attrs}>
         <td><strong>${escapeHtml(r.displayName||p.name||"—")}</strong></td><td>${escapeHtml(r.email||p.email||"—")}</td><td>${escapeHtml(p.studentId||p.facultyId||p.staffId||"—")}</td>
         <td><span class="status-pill status-scheduled">${escapeHtml(r.role||"—")}</span></td><td>${escapeHtml(p.department||r.department||"—")}</td><td>${escapeHtml(p.batchId||r.batchId||"—")}</td>
-        <td><span class="status-pill ${r.active===false?"status-inactive":"status-active"}">${r.active===false?"Inactive":"Active"}</span></td><td>${formatDate(r.createdAt)}</td>
-        <td><div class="table-actions"><button class="module-tab view-user" data-id="${r.id}" title="View user">${icon("eye")}<span>View</span></button><button class="module-tab edit-user" data-id="${r.id}" title="Edit user">${icon("pencil")}<span>Edit</span></button><button class="module-tab role-user" data-id="${r.id}" title="Change role">${icon("user-cog")}<span>Role</span></button><button class="module-tab status-user" data-id="${r.id}" title="${r.active===false?"Activate":"Deactivate"}">${icon(r.active===false?"circle-check":"circle-slash")}<span>${r.active===false?"Activate":"Deactivate"}</span></button><button class="module-tab danger-row delete-user" data-id="${r.id}" title="Delete or deactivate user">${icon("trash-2")}<span>Delete</span></button></div></td></tr>`;
-    }).join("")}</tbody></table>`;
+        <td><span class="status-pill ${r.active===false?"status-inactive":"status-active"}">${r.active===false?"Inactive":"Active"}</span></td><td>${formatDate(r.createdAt)}</td><td>${actions(r)}</td></tr>`;
+    }).join("");
+    const cards=rows.map(r=>{
+      const p=r.profile||{};
+      const attrs=userAttributes(r,p);
+      const name=r.displayName||p.name||"Unnamed user";
+      const email=r.email||p.email||"—";
+      const code=p.studentId||p.facultyId||p.staffId||"—";
+      return `<article class="user-mobile-card" ${attrs}><div class="user-card-heading"><div><h2>${escapeHtml(name)}</h2><p>${escapeHtml(email)}</p></div><span class="status-pill ${r.active===false?"status-inactive":"status-active"}">${r.active===false?"Inactive":"Active"}</span></div><dl class="user-card-details"><div><dt>ID</dt><dd>${escapeHtml(code)}</dd></div><div><dt>Role</dt><dd><span class="status-pill status-scheduled">${escapeHtml(r.role||"—")}</span></dd></div><div><dt>Department</dt><dd>${escapeHtml(p.department||r.department||"—")}</dd></div><div><dt>Batch</dt><dd>${escapeHtml(p.batchId||r.batchId||"—")}</dd></div><div><dt>Registered</dt><dd>${escapeHtml(formatDate(r.createdAt))}</dd></div></dl>${actions(r)}</article>`;
+    }).join("");
+    target.className="user-results";
+    target.innerHTML=`<div class="table-responsive user-table-wrap"><table class="data-table"><thead><tr><th>User name</th><th>Email</th><th>Student / Faculty ID</th><th>Role</th><th>Department</th><th>Batch</th><th>Status</th><th>Registered</th><th>Actions</th></tr></thead><tbody>${tableRows}</tbody></table></div><div class="user-mobile-list">${cards}</div>`;
     const applyFilters=()=>{
       const term=document.getElementById("userSearch").value.trim().toLowerCase();
       const role=document.getElementById("roleFilter").value;
       const status=document.getElementById("statusFilter").value;
+      const department=document.getElementById("departmentFilter").value;
       const batch=document.getElementById("batchFilter").value;
-      target.querySelectorAll("tbody tr").forEach(tr=>{
-        tr.style.display=(!term||(tr.dataset.name.includes(term)||tr.dataset.email.includes(term)))&&( !role||tr.dataset.role===role)&&( !status||tr.dataset.status===status)&&( !batch||tr.dataset.batch===batch)?"":"none";
+      target.querySelectorAll("[data-user-record]").forEach(record=>{
+        record.hidden=!!((term&&!(record.dataset.name.includes(term)||record.dataset.email.includes(term)))||(role&&record.dataset.role!==role)||(status&&record.dataset.status!==status)||(department&&record.dataset.department!==department)||(batch&&record.dataset.batch!==batch));
       });
     };
     document.getElementById("userSearch").oninput=applyFilters;
     document.getElementById("roleFilter").onchange=applyFilters;
     document.getElementById("statusFilter").onchange=applyFilters;
+    document.getElementById("departmentFilter").onchange=applyFilters;
     document.getElementById("batchFilter").onchange=applyFilters;
     target.querySelectorAll(".view-user").forEach(b=>b.addEventListener("click",()=>viewUser(rows.find(r=>r.id===b.dataset.id))));
     target.querySelectorAll(".edit-user").forEach(b=>b.addEventListener("click",()=>editUser(rows.find(r=>r.id===b.dataset.id))));
@@ -317,17 +333,13 @@ async function start() {
     document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Reports</h1><p>Generate filtered attendance and marks exports.</p></div></div><div class="stats-grid"><div class="stat-card"><strong>CSV</strong><span>Attendance report</span><button class="primary-action mt-3" id="attendanceExport">${icon("download")}<span>Export</span></button></div><div class="stat-card"><strong>CSV</strong><span>Marks report</span><button class="primary-action mt-3" id="marksExport">${icon("download")}<span>Export</span></button></div></div>`;
     document.getElementById("attendanceExport").addEventListener("click",async()=>{
       try{
-        const snap=await getDocs(collection(db,"attendance"));
-        const rows=snap.docs.map(d=>{const r=d.data();return{studentId:r.studentId||"",studentName:r.studentName||"",sessionId:r.sessionId||"",date:formatDate(r.recordedAt),status:r.status||"",recordedAt:r.recordedAt?.toDate?r.recordedAt.toDate().toISOString():""}});
-        if(!rows.length)throw new Error("No attendance records are available to export.");
+        const rows=await loadAttendanceReportRows(db);
         exportAttendance(rows);
       }catch(error){toast(error.message||"Could not export attendance.","error");}
     });
     document.getElementById("marksExport").addEventListener("click",async()=>{
       try{
-        const snap=await getDocs(collection(db,"observation_marks"));
-        const rows=snap.docs.map(d=>{const r=d.data();return{studentId:r.studentId||"",studentName:r.studentName||"",sessionId:r.sessionId||"",labPreparation:r.labPreparation,practicalExecution:r.practicalExecution,code:r.code,record:r.record,viva:r.viva,total:r.total,maximum:r.maximum||20}});
-        if(!rows.length)throw new Error("No marks records are available to export.");
+        const rows=await loadMarksReportRows(db);
         exportMarks(rows);
       }catch(error){toast(error.message||"Could not export marks.","error");}
     });

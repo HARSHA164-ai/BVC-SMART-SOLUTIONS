@@ -442,6 +442,24 @@ button:disabled,
   border-radius: var(--radius-lg);
 }
 
+.user-mobile-list {
+  display: none;
+}
+
+.user-filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.user-filter-controls select {
+  min-width: 125px;
+}
+
+[data-user-record][hidden] {
+  display: none !important;
+}
+
 /* Login-specific layout overrides; keep the desktop split-screen intact. */
 .auth-page .login-grid {
   width: 100%;
@@ -583,8 +601,177 @@ button:disabled,
     padding-bottom: 28px;
   }
 
+  .app-layout {
+    display: block;
+    min-width: 0;
+  }
+
+  .main-area {
+    width: 100%;
+    min-width: 0;
+  }
+
   .sidebar {
     width: min(280px, 86vw);
+    height: 100dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 92px;
+    z-index: 120;
+  }
+
+  .sidebar .nav-list {
+    flex: 1 0 auto;
+  }
+
+  .sidebar-footer {
+    position: sticky;
+    margin: auto -16px -72px;
+    padding: 14px 16px 0;
+    background: #102746;
+  }
+
+  body.sidebar-open {
+    overflow: hidden;
+  }
+
+  #contentOverlay.content-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 110;
+    background: rgba(15, 23, 42, 0.42);
+  }
+
+  .mobile-menu {
+    display: grid;
+    flex: 0 0 40px;
+    width: 40px;
+    height: 40px;
+    place-items: center;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+  }
+
+  .user-management-toolbar {
+    align-items: stretch;
+  }
+
+  .user-management-toolbar .search-control {
+    width: 100%;
+  }
+
+  .user-filter-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .user-filter-controls select {
+    min-width: 0;
+    width: 100%;
+    min-height: 42px;
+  }
+
+  .user-table-wrap {
+    display: none;
+  }
+
+  .user-mobile-list {
+    display: grid;
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .user-mobile-card {
+    min-width: 0;
+    padding: 15px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .user-mobile-card[hidden] {
+    display: none;
+  }
+
+  .user-card-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .user-card-heading > div {
+    min-width: 0;
+  }
+
+  .user-card-heading h2 {
+    margin: 0;
+    color: var(--secondary);
+    font-size: 15px;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  .user-card-heading p {
+    margin: 4px 0 0;
+    color: var(--secondary-text);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .user-card-details {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin: 14px 0;
+  }
+
+  .user-card-details > div {
+    min-width: 0;
+  }
+
+  .user-card-details dt {
+    color: var(--secondary-text);
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .user-card-details dd {
+    margin: 3px 0 0;
+    color: var(--primary-text);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .user-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+
+  .user-actions .module-tab {
+    justify-content: center;
+    min-width: 0;
+    min-height: 42px;
+    white-space: normal;
+  }
+
+  .user-actions .module-tab span {
+    overflow-wrap: anywhere;
+  }
+
+  #userStats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .stats-grid {
@@ -621,6 +808,10 @@ button:disabled,
 @media (max-width: 390px) {
   .stats-grid {
     grid-template-columns: 1fr;
+  }
+
+  #userStats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .pc-grid {

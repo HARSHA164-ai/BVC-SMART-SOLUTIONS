@@ -2,7 +2,7 @@ import { requireRole } from "./guards.js";
 import { renderShell, statCard } from "./dashboard.js";
 import { escapeHtml, icon, toast, confirmAction, formatDate } from "./utils.js";
 import { collection, getDocs, getDoc, addDoc, updateDoc, doc, serverTimestamp, Timestamp, query, where, runTransaction } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { exportAttendance, exportMarks } from "./reports.js";
+import { exportAttendance, exportMarks, loadAttendanceReportRows, loadMarksReportRows } from "./reports.js";
 
 async function start() {
   let session;
@@ -211,19 +211,6 @@ async function start() {
           createdAt:serverTimestamp(),updatedAt:serverTimestamp()
         });
       });
-      const allocationSnap=await getDocs(query(collection(db,"pc_allocations"),where("sessionId","==",sessionId)));
-      await runTransaction(db,async(tx)=>{
-        for(const allocationDoc of allocationSnap.docs){
-          const allocation=allocationDoc.data();
-          const allocationRef=doc(db,"pc_allocations",allocationDoc.id);
-          tx.update(allocationRef,{status:"released",releasedAt:serverTimestamp(),releaseReason:"session_completed"});
-          if(allocation.pcId){
-            const pcRef=doc(db,"lab_pcs",allocation.pcId);
-            const pcSnap=await tx.get(pcRef);
-            if(pcSnap.exists())tx.update(pcRef,{status:"available",currentStudentUid:null,updatedAt:serverTimestamp()});
-          }
-        }
-      });
       await showQr(sessionRef.id,status==="active"?qrNonce:null);
       await overview();
       toast(`Lab session ${status==="scheduled"?"scheduled":"started"} with code ${sessionCode}.`);
@@ -263,8 +250,21 @@ async function start() {
           updatedAt:serverTimestamp()
         });
       });
+      const allocations=await getDocs(query(collection(db,"pc_allocations"),where("sessionId","==",sessionId)));
+      const pcIds=[...new Set(allocations.docs.map(item=>item.data().pcId).filter(Boolean))];
+      await runTransaction(db,async(tx)=>{
+        const pcRefs=pcIds.map(pcId=>doc(db,"lab_pcs",pcId));
+        const pcSnapshots=await Promise.all(pcRefs.map(ref=>tx.get(ref)));
+        allocations.docs.forEach(item=>tx.update(doc(db,"pc_allocations",item.id),{
+          status:"released",releasedAt:serverTimestamp(),releaseReason:"session_completed"
+        }));
+        pcSnapshots.forEach((snap,index)=>{
+          if(snap.exists())tx.update(pcRefs[index],{status:"available",currentStudentUid:null,updatedAt:serverTimestamp()});
+        });
+      });
       toast("Lab session ended successfully.");
       await loadSessions();
+      await overview();
     }catch(error){
       toast(error.message||"The lab session could not be ended.","error");
     }
@@ -323,8 +323,7 @@ async function start() {
     document.getElementById("manualAttendance").addEventListener("click",manualAttendanceModal);
     document.getElementById("exportAttendance").addEventListener("click",async()=>{
       try{
-        const snap=await getDocs(query(collection(db,"attendance"),where("facultyUid","==",auth.currentUser.uid)));
-        const rows=snap.docs.map(d=>{const r=d.data();return{studentId:r.studentId||"",studentName:r.studentName||"",sessionId:r.sessionId||"",date:formatDate(r.recordedAt),status:r.status||"",recordedAt:r.recordedAt?.toDate?r.recordedAt.toDate().toISOString():""}});
+        const rows=await loadAttendanceReportRows(db,auth.currentUser.uid);
         exportAttendance(rows);
       }catch(error){toast(error.message||"Could not export attendance.","error");}
     });
@@ -500,8 +499,7 @@ async function start() {
     document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Observation Marks</h1><p>Enter the 20-mark assessment for each student and session.</p></div><button class="primary-action" id="exportMarks">${icon("download")}<span>Export CSV</span></button></div><div class="data-panel"><div class="table-toolbar"><div class="search-control">${icon("search")}<input id="marksSearch" placeholder="Search student or session..."></div></div><div id="marksData" class="empty-state">Loading saved marks...</div><div class="p-3"><button class="primary-action" id="addMarks">${icon("plus")}<span>Enter marks</span></button></div></div>`;
     document.getElementById("exportMarks").addEventListener("click",async()=>{
       try{
-        const snap=await getDocs(query(collection(db,"observation_marks"),where("facultyUid","==",auth.currentUser.uid)));
-        const rows=snap.docs.map(d=>{const r=d.data();return{studentId:r.studentId||"",studentName:r.studentName||"",sessionId:r.sessionId||"",labPreparation:r.labPreparation,practicalExecution:r.practicalExecution,code:r.code,record:r.record,viva:r.viva,total:r.total,maximum:r.maximum||20}});
+        const rows=await loadMarksReportRows(db,auth.currentUser.uid);
         exportMarks(rows);
       }catch(error){toast(error.message||"Could not export marks.","error");}
     });
@@ -588,15 +586,13 @@ async function start() {
     document.getElementById("mainContent").innerHTML=`<div class="page-heading"><div><h1>Authorized Reports</h1><p>Export only assigned batch attendance and marks.</p></div></div><div class="stats-grid"><div class="stat-card"><strong>Attendance</strong><span>CSV export</span><button class="primary-action mt-3" id="attExport">${icon("download")}<span>Export</span></button></div><div class="stat-card"><strong>Marks</strong><span>CSV export</span><button class="primary-action mt-3" id="markExport">${icon("download")}<span>Export</span></button></div></div>`;
     document.getElementById("attExport").addEventListener("click",async()=>{
       try{
-        const snap=await getDocs(query(collection(db,"attendance"),where("facultyUid","==",auth.currentUser.uid)));
-        const rows=snap.docs.map(d=>{const r=d.data();return{studentId:r.studentId||"",studentName:r.studentName||"",sessionId:r.sessionId||"",date:formatDate(r.recordedAt),status:r.status||"",recordedAt:r.recordedAt?.toDate?r.recordedAt.toDate().toISOString():""}});
+        const rows=await loadAttendanceReportRows(db,auth.currentUser.uid);
         exportAttendance(rows);
       }catch(error){toast(error.message||"Could not export attendance.","error");}
     });
     document.getElementById("markExport").addEventListener("click",async()=>{
       try{
-        const snap=await getDocs(query(collection(db,"observation_marks"),where("facultyUid","==",auth.currentUser.uid)));
-        const rows=snap.docs.map(d=>{const r=d.data();return{studentId:r.studentId||"",studentName:r.studentName||"",sessionId:r.sessionId||"",labPreparation:r.labPreparation,practicalExecution:r.practicalExecution,code:r.code,record:r.record,viva:r.viva,total:r.total,maximum:r.maximum||20}});
+        const rows=await loadMarksReportRows(db,auth.currentUser.uid);
         exportMarks(rows);
       }catch(error){toast(error.message||"Could not export marks.","error");}
     });
