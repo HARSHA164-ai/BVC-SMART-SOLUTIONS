@@ -19,8 +19,11 @@
   <div class="public-loader" id="publicLoader" role="status" aria-label="Loading BVC Smart Solution">
     <span class="public-brand-mark"><i data-lucide="graduation-cap"></i></span>
     <strong>BVC SMART SOLUTION</strong>
-    <span class="public-loader-ring"></span>
-    <span>Preparing your workspace...</span>
+    <div class="progress-loader" aria-live="polite">
+      <span class="progress-loader-status">Preparing your workspace...</span>
+      <div class="progress-loader-track"><span class="progress-loader-fill" id="publicLoaderFill"></span></div>
+      <div class="progress-loader-meta"><span id="publicLoaderDetail">Loading application resources</span><strong id="publicLoaderPercent">0%</strong></div>
+    </div>
   </div>
   <header class="public-header">
     <nav class="public-nav" aria-label="Main navigation">

@@ -5,7 +5,7 @@ import { exportAttendance, exportMarks } from "./reports.js";
 import { collection, getCountFromServer, getDocs, addDoc, updateDoc, doc, serverTimestamp, query, orderBy, limit } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 async function count(db, name) {
-  try { return (await getCountFromServer(collection(db, name))).data().count; } catch { return 0; }
+  try { return (await getCountFromServer(collection(db, name))).data().count; } catch (error) { console.error(`Unable to count ${name}.`, error); return null; }
 }
 
 async function start() {
@@ -20,6 +20,7 @@ async function start() {
     { id:"labs", label:"Laboratories", icon:"flask-conical", render: () => collectionView("labs","Laboratory") },
     { id:"pcs", label:"PC Management", icon:"monitor", render: () => collectionView("lab_pcs","PC") },
     { id:"sessions", label:"Lab Sessions", icon:"calendar-clock", render: () => collectionView("lab_sessions","Lab Session") },
+    { id:"users", label:"User Management", icon:"user-cog", render: userManagement },
     { id:"reports", label:"Reports", icon:"file-down", render: reports },
     { id:"analytics", label:"Analytics", icon:"chart-no-axes-combined", render: analytics }
   ];
@@ -128,6 +129,168 @@ async function start() {
       const field=document.getElementById(fieldId);
       if (field && value !== undefined && value !== null) field.value=value;
     }
+  }
+
+  async function userManagement() {
+    document.getElementById("mainContent").innerHTML = `
+      <div class="page-heading"><div><h1>User Management</h1><p>View and securely manage registered application users.</p></div></div>
+      <div class="stats-grid" id="userStats"><div class="stat-card"><strong>—</strong><span>Loading users</span></div></div>
+      <div class="data-panel">
+        <div class="table-toolbar">
+          <div class="search-control">${icon("search")}<input id="userSearch" placeholder="Search name or email..."></div>
+          <div class="d-flex flex-wrap gap-2">
+            <select id="roleFilter" class="form-select form-select-sm" aria-label="Filter by role"><option value="">All roles</option><option value="student">Student</option><option value="faculty">Faculty</option><option value="admin">Admin</option></select>
+            <select id="statusFilter" class="form-select form-select-sm" aria-label="Filter by status"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+            <select id="batchFilter" class="form-select form-select-sm" aria-label="Filter by batch"><option value="">All batches</option></select>
+          </div>
+        </div>
+        <div id="userTable" class="empty-state">Loading users...</div>
+      </div>`;
+    await loadUsers();
+  }
+
+  async function loadUsers() {
+    const target=document.getElementById("userTable");
+    try{
+      const [userSnap,studentSnap,facultySnap]=await Promise.all([
+        getDocs(collection(db,"users")),
+        getDocs(collection(db,"students")),
+        getDocs(collection(db,"faculty"))
+      ]);
+      const studentMap=new Map(studentSnap.docs.map(d=>[d.id,{id:d.id,...d.data()}]));
+      const facultyMap=new Map(facultySnap.docs.map(d=>[d.id,{id:d.id,...d.data()}]));
+      const rows=userSnap.docs.map(d=>({
+        id:d.id,...d.data(),
+        profile: d.data().role==="faculty"?facultyMap.get(d.id):studentMap.get(d.id)
+      }));
+      const counts={
+        total:rows.length,
+        student:rows.filter(r=>r.role==="student").length,
+        faculty:rows.filter(r=>r.role==="faculty").length,
+        admin:rows.filter(r=>r.role==="admin").length,
+        active:rows.filter(r=>r.active!==false).length,
+        inactive:rows.filter(r=>r.active===false).length
+      };
+      document.getElementById("userStats").innerHTML=
+        statCard("Total Users",counts.total,"users","Live")+
+        statCard("Students",counts.student,"graduation-cap","Live")+
+        statCard("Faculty",counts.faculty,"presentation","Live")+
+        statCard("Admins",counts.admin,"shield-check","Live")+
+        statCard("Active",counts.active,"circle-check","Live")+
+        statCard("Inactive",counts.inactive,"circle-slash","Live");
+
+      const batches=[...new Set(rows.map(r=>r.profile?.batchId||r.batchId).filter(Boolean))].sort();
+      document.getElementById("batchFilter").insertAdjacentHTML("beforeend",batches.map(b=>`<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join(""));
+      renderUserRows(rows);
+      if(window.lucide)lucide.createIcons();
+    }catch(error){
+      target.className="empty-state";
+      target.innerHTML=`${icon("triangle-alert")}<strong>Unable to load users</strong><span>${escapeHtml(error.message)}</span>`;
+      if(window.lucide)lucide.createIcons();
+    }
+  }
+
+  function renderUserRows(rows) {
+    const target=document.getElementById("userTable");
+    if(!rows.length){target.className="empty-state";target.innerHTML=`${icon("users")}<strong>No users found</strong><span>Try changing the search or filters.</span>`;if(window.lucide)lucide.createIcons();return}
+    target.className="table-responsive";
+    target.innerHTML=`<table class="data-table"><thead><tr><th>User name</th><th>Email</th><th>Student / Faculty ID</th><th>Role</th><th>Department</th><th>Batch</th><th>Status</th><th>Registered</th><th>Actions</th></tr></thead><tbody>${rows.map(r=>{
+      const p=r.profile||{};
+      return `<tr data-name="${escapeHtml(r.displayName||p.name||"").toLowerCase()}" data-email="${escapeHtml(r.email||p.email||"").toLowerCase()}" data-role="${escapeHtml(r.role||"")}" data-status="${r.active===false?"inactive":"active"}" data-batch="${escapeHtml(p.batchId||r.batchId||"")}">
+        <td><strong>${escapeHtml(r.displayName||p.name||"—")}</strong></td><td>${escapeHtml(r.email||p.email||"—")}</td><td>${escapeHtml(p.studentId||p.facultyId||p.staffId||"—")}</td>
+        <td><span class="status-pill status-scheduled">${escapeHtml(r.role||"—")}</span></td><td>${escapeHtml(p.department||r.department||"—")}</td><td>${escapeHtml(p.batchId||r.batchId||"—")}</td>
+        <td><span class="status-pill ${r.active===false?"status-inactive":"status-active"}">${r.active===false?"Inactive":"Active"}</span></td><td>${formatDate(r.createdAt)}</td>
+        <td><div class="table-actions"><button class="module-tab view-user" data-id="${r.id}" title="View user">${icon("eye")}<span>View</span></button><button class="module-tab edit-user" data-id="${r.id}" title="Edit user">${icon("pencil")}<span>Edit</span></button><button class="module-tab role-user" data-id="${r.id}" title="Change role">${icon("user-cog")}<span>Role</span></button><button class="module-tab status-user" data-id="${r.id}" title="${r.active===false?"Activate":"Deactivate"}">${icon(r.active===false?"circle-check":"circle-slash")}<span>${r.active===false?"Activate":"Deactivate"}</span></button><button class="module-tab danger-row delete-user" data-id="${r.id}" title="Delete or deactivate user">${icon("trash-2")}<span>Delete</span></button></div></td></tr>`;
+    }).join("")}</tbody></table>`;
+    const applyFilters=()=>{
+      const term=document.getElementById("userSearch").value.trim().toLowerCase();
+      const role=document.getElementById("roleFilter").value;
+      const status=document.getElementById("statusFilter").value;
+      const batch=document.getElementById("batchFilter").value;
+      target.querySelectorAll("tbody tr").forEach(tr=>{
+        tr.style.display=(!term||(tr.dataset.name.includes(term)||tr.dataset.email.includes(term)))&&( !role||tr.dataset.role===role)&&( !status||tr.dataset.status===status)&&( !batch||tr.dataset.batch===batch)?"":"none";
+      });
+    };
+    document.getElementById("userSearch").oninput=applyFilters;
+    document.getElementById("roleFilter").onchange=applyFilters;
+    document.getElementById("statusFilter").onchange=applyFilters;
+    document.getElementById("batchFilter").onchange=applyFilters;
+    target.querySelectorAll(".view-user").forEach(b=>b.addEventListener("click",()=>viewUser(rows.find(r=>r.id===b.dataset.id))));
+    target.querySelectorAll(".edit-user").forEach(b=>b.addEventListener("click",()=>editUser(rows.find(r=>r.id===b.dataset.id))));
+    target.querySelectorAll(".role-user").forEach(b=>b.addEventListener("click",()=>changeUserRole(rows.find(r=>r.id===b.dataset.id))));
+    target.querySelectorAll(".status-user").forEach(b=>b.addEventListener("click",()=>toggleUserStatus(rows.find(r=>r.id===b.dataset.id))));
+    target.querySelectorAll(".delete-user").forEach(b=>b.addEventListener("click",()=>deleteUserLifecycle(rows.find(r=>r.id===b.dataset.id))));
+    if(window.lucide)lucide.createIcons();
+  }
+
+  function viewUser(row) {
+    const p=row.profile||{};
+    openModal("View User",`<div><label>User name</label><input value="${escapeHtml(row.displayName||p.name||"—")}" readonly></div><div><label>Email</label><input value="${escapeHtml(row.email||p.email||"—")}" readonly></div><div><label>Role</label><input value="${escapeHtml(row.role||"—")}" readonly></div><div><label>Status</label><input value="${row.active===false?"Inactive":"Active"}" readonly></div><div><label>Student / Faculty ID</label><input value="${escapeHtml(p.studentId||p.facultyId||p.staffId||"—")}" readonly></div><div><label>Department</label><input value="${escapeHtml(p.department||row.department||"—")}" readonly></div><div class="full"><label>Batch</label><input value="${escapeHtml(p.batchId||row.batchId||"—")}" readonly></div><div class="full"><label>Registration date</label><input value="${escapeHtml(formatDate(row.createdAt))}" readonly></div>`,async()=>{});
+  }
+
+  function editUser(row) {
+    const p=row.profile||{};
+    openModal("Edit User",`<div><label>Full name</label><input id="editName" value="${escapeHtml(row.displayName||p.name||"")}" maxlength="100"></div><div><label>Department</label><input id="editDepartment" value="${escapeHtml(p.department||row.department||"")}" maxlength="100"></div><div><label>Student / Faculty ID</label><input id="editCode" value="${escapeHtml(p.studentId||p.facultyId||p.staffId||"")}" maxlength="80"></div><div><label>Batch</label><input id="editBatch" value="${escapeHtml(p.batchId||row.batchId||"")}" maxlength="80"></div><div class="full"><label>Phone number</label><input id="editPhone" value="${escapeHtml(p.phone||row.phone||"")}" maxlength="30"></div><div class="full"><span class="alert alert-warning d-block">Email changes require Firebase Authentication reauthentication or an Administrator SDK. The email in this form is read-only.</span><input value="${escapeHtml(row.email||p.email||"")}" readonly aria-label="Email address"></div>`,async()=>{
+      const name=document.getElementById("editName").value.trim(),department=document.getElementById("editDepartment").value.trim(),code=document.getElementById("editCode").value.trim(),batch=document.getElementById("editBatch").value.trim(),phone=document.getElementById("editPhone").value.trim();
+      if(!name)throw new Error("Full name is required.");
+      await updateDoc(doc(db,"users",row.id),{displayName:name,department:department||null,batchId:batch||null,phone:phone||null,updatedAt:serverTimestamp()});
+      const profileCollection=row.role==="faculty"?"faculty":row.role==="student"?"students":null;
+      if(profileCollection){
+        const profilePayload={name,department:department||"",batchId:batch||"",phone:phone||"",updatedAt:serverTimestamp()};
+        if(row.role==="faculty")profilePayload.facultyId=code||p.facultyId||p.staffId||"";else profilePayload.studentId=code||p.studentId||"";
+        await updateDoc(doc(db,profileCollection,row.id),profilePayload);
+      }
+      toast("User updated successfully.");
+      await userManagement();
+    });
+  }
+
+  function changeUserRole(row) {
+    if(row.id===auth.currentUser.uid){toast("You cannot change your own role.","error");return;}
+    openModal("Change Role",`<div class="full"><label>Current role</label><input value="${escapeHtml(row.role||"—")}" readonly></div><div class="full"><label>New role</label><select id="newRole"><option value="student" ${row.role==="student"?"selected":""}>Student</option><option value="faculty" ${row.role==="faculty"?"selected":""}>Faculty</option><option value="admin" ${row.role==="admin"?"selected":""}>Admin</option></select></div>`,async()=>{
+      const role=document.getElementById("newRole").value;
+      if(!["student","faculty","admin"].includes(role))throw new Error("Invalid role.");
+      if(row.role==="admin" && role!=="admin"){
+        const userSnap=await getDocs(collection(db,"users"));
+        const activeAdmins=userSnap.docs.filter(d=>d.data().role==="admin"&&d.data().active!==false);
+        if(activeAdmins.length<=1)throw new Error("Cannot remove the application's last active administrator.");
+      }
+      await updateDoc(doc(db,"users",row.id),{role,updatedAt:serverTimestamp()});
+      toast(`Role changed to ${role}.`);
+      await userManagement();
+    });
+  }
+
+  async function toggleUserStatus(row) {
+    if(row.id===auth.currentUser.uid){toast("You cannot deactivate your own administrator account.","error");return;}
+    const active=row.active!==false;
+    if(active && row.role==="admin"){
+      const userSnap=await getDocs(collection(db,"users"));
+      const activeAdmins=userSnap.docs.filter(d=>d.data().role==="admin"&&d.data().active!==false);
+      if(activeAdmins.length<=1){toast("Cannot deactivate the application's last active administrator.","error");return;}
+    }
+    openModal(active?"Deactivate User":"Activate User",`<div class="full"><label>User</label><input value="${escapeHtml(row.displayName||row.email||row.id)}" readonly></div><div class="full"><p>${active?"This account will lose application access immediately.":"This account will regain application access when reactivated."}</p></div>`,async()=>{
+      await updateDoc(doc(db,"users",row.id),{active:!active,updatedAt:serverTimestamp()});
+      const profileCollection=row.role==="faculty"?"faculty":row.role==="student"?"students":null;
+      if(profileCollection)await updateDoc(doc(db,profileCollection,row.id),{active:!active,updatedAt:serverTimestamp()});
+      toast(active?"User deactivated successfully.":"User activated successfully.");
+      await userManagement();
+    });
+  }
+
+  async function deleteUserLifecycle(row) {
+    if(row.id===auth.currentUser.uid){toast("You cannot delete or deactivate your own account.","error");return;}
+    const confirmed=await confirmAction(
+      `Delete/deactivate ${row.displayName||row.email||row.id}? This performs a Firestore soft deletion: the profile and related profile records will be deactivated. Firebase Authentication is not deleted by this browser action.`
+    );
+    if(!confirmed)return;
+    try{
+      await updateDoc(doc(db,"users",row.id),{active:false,deletedAt:serverTimestamp(),deletedBy:auth.currentUser.uid,updatedAt:serverTimestamp()});
+      const profileCollection=row.role==="faculty"?"faculty":row.role==="student"?"students":null;
+      if(profileCollection)await updateDoc(doc(db,profileCollection,row.id),{active:false,deletedAt:serverTimestamp(),deletedBy:auth.currentUser.uid,updatedAt:serverTimestamp()});
+      toast("User deactivated securely. A trusted administrator must delete the Firebase Auth account separately.");
+      await userManagement();
+    }catch(error){toast(error.message||"The user lifecycle operation failed.","error");}
   }
 
   function openQuickAdd() {

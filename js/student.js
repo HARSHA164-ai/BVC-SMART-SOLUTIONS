@@ -24,7 +24,10 @@ async function start(){
         getDocs(query(collection(db,"attendance"),where("studentUid","==",auth.currentUser.uid))),
         getDocs(query(collection(db,"observation_marks"),where("studentUid","==",auth.currentUser.uid)))
       ]);
-    }catch{}
+    }catch(error){
+      console.error("Could not load student dashboard records.",error);
+      toast("Some dashboard records could not be loaded. Please refresh.","warning");
+    }
     const records=attendance.docs?attendance.docs.map(d=>d.data()):[];
     const present=records.filter(r=>r.status==="present").length;
     const percent=records.length?Math.round(present/records.length*100):0;

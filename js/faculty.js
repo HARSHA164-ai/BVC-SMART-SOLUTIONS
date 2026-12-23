@@ -1,7 +1,7 @@
 import { requireRole } from "./guards.js";
 import { renderShell, statCard } from "./dashboard.js";
 import { escapeHtml, icon, toast, confirmAction, formatDate } from "./utils.js";
-import { collection, getDocs, addDoc, updateDoc, doc, serverTimestamp, query, where, runTransaction } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { collection, getDocs, getDoc, addDoc, updateDoc, doc, serverTimestamp, query, where, runTransaction } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { exportAttendance, exportMarks } from "./reports.js";
 
 async function start() {
@@ -39,8 +39,13 @@ async function start() {
       if(snap.empty){target.innerHTML=`${icon("calendar-x")}<strong>No lab sessions</strong><span>Create the first session for an assigned batch.</span>`;return}
       const rows=snap.docs.map(d=>({id:d.id,...d.data()}));
       target.className="table-responsive";
-      target.innerHTML=`<table class="data-table"><thead><tr><th>Session</th><th>Batch / Lab</th><th>Date</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map(r=>`<tr><td><strong>${escapeHtml(r.subject||r.title||"Lab Session")}</strong></td><td>${escapeHtml(r.batchName||r.batchId||"—")} / ${escapeHtml(r.labName||r.labId||"—")}</td><td>${formatDate(r.sessionDate||r.createdAt)}</td><td><span class="status-pill ${r.status==="active"?"status-active":"status-inactive"}">${escapeHtml(r.status||"draft")}</span></td><td><button class="module-tab qr-row" data-id="${r.id}">QR</button></td></tr>`).join("")}</tbody></table>`;
+      target.innerHTML=`<table class="data-table"><thead><tr><th>Session</th><th>Batch / Lab</th><th>Date</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map(r=>{
+        const normalized=String(r.status||"scheduled").toLowerCase();
+        const statusClass=normalized==="active"?"status-active":normalized==="completed"?"status-completed":normalized==="cancelled"?"status-cancelled":"status-scheduled";
+        return `<tr><td><strong>${escapeHtml(r.subject||r.title||"Lab Session")}</strong></td><td>${escapeHtml(r.batchName||r.batchId||"—")} / ${escapeHtml(r.labName||r.labId||"—")}</td><td>${formatDate(r.sessionDate||r.createdAt)}</td><td><span class="status-pill ${statusClass}">${escapeHtml(normalized)}</span></td><td><div class="table-actions">${normalized==="active"?`<button class="module-tab qr-row" data-id="${r.id}" title="Open session QR">${icon("qr-code")}<span>QR</span></button><button class="module-tab danger-row" data-id="${r.id}" title="End this lab session">${icon("circle-stop")}<span>End</span></button>`:""}</div></td></tr>`;
+      }).join("")}</tbody></table>`;
       target.querySelectorAll(".qr-row").forEach(b=>b.addEventListener("click",()=>showQr(b.dataset.id)));
+      target.querySelectorAll(".danger-row").forEach(b=>b.addEventListener("click",()=>endSession(b.dataset.id)));
     }catch(error){target.innerHTML=`<strong>Unable to load sessions</strong><span>${escapeHtml(error.message)}</span>`}
   }
 
@@ -64,13 +69,62 @@ async function start() {
     });
   }
 
+  async function endSession(sessionId){
+    try{
+      const sessionRef=doc(db,"lab_sessions",sessionId);
+      const snap=await getDoc(sessionRef);
+      if(!snap.exists())throw new Error("Session not found.");
+      const session=snap.data();
+      if(session.facultyUid!==auth.currentUser.uid)throw new Error("This session is not assigned to you.");
+      if(session.status!=="active")throw new Error("Only active sessions can be ended.");
+      const confirmed=await confirmAction(
+        `End ${session.subject||"Lab Session"} for batch ${session.batchId}?\n\nAre you sure you want to end this lab session?`
+      );
+      if(!confirmed)return;
+      await runTransaction(db,async(tx)=>{
+        const live=await tx.get(sessionRef);
+        if(!live.exists())throw new Error("Session not found.");
+        const data=live.data();
+        if(data.facultyUid!==auth.currentUser.uid)throw new Error("This session is not assigned to you.");
+        if(data.status!=="active")throw new Error("This session is already closed.");
+        tx.update(sessionRef,{
+          status:"completed",
+          endedAt:serverTimestamp(),
+          endedBy:auth.currentUser.uid,
+          qrNonce:null,
+          expiresAt:serverTimestamp(),
+          updatedAt:serverTimestamp()
+        });
+      });
+      toast("Lab session ended successfully.");
+      await loadSessions();
+    }catch(error){
+      toast(error.message||"The lab session could not be ended.","error");
+    }
+  }
+
   async function showQr(sessionId,existingNonce=null){
+    const sessionRef=doc(db,"lab_sessions",sessionId);
+    const sessionSnap=await getDoc(sessionRef);
+    if(!sessionSnap.exists())throw new Error("Session not found.");
+    const session=sessionSnap.data();
+    if(session.facultyUid!==auth.currentUser.uid)throw new Error("This session is not assigned to you.");
+    if(String(session.status).toLowerCase()==="completed")throw new Error("This lab session has ended.");
+    if(session.status==="cancelled")throw new Error("This lab session was cancelled.");
+    if(session.expiresAt?.toMillis&&session.expiresAt.toMillis()<=Date.now())throw new Error("This lab session has expired.");
     let qrUrl=`${location.origin}${location.pathname.replace(/[^/]*$/,"")}checkin.html?sessionId=${encodeURIComponent(sessionId)}`;
     let nonce=existingNonce;
     if(!nonce){
       nonce=crypto.getRandomValues(new Uint32Array(4)).join("-");
-      await updateDoc(doc(db,"lab_sessions",sessionId),{
-        qrNonce:nonce,expiresAt:new Date(Date.now()+10*60000),updatedAt:serverTimestamp()
+      await runTransaction(db,async(tx)=>{
+        const liveSnap=await tx.get(sessionRef);
+        if(!liveSnap.exists())throw new Error("Session not found.");
+        const live=liveSnap.data();
+        if(live.facultyUid!==auth.currentUser.uid)throw new Error("This session is not assigned to you.");
+        if(live.status!=="active")throw new Error("This lab session is closed.");
+        tx.update(sessionRef,{
+          qrNonce:nonce,expiresAt:new Date(Date.now()+10*60000),updatedAt:serverTimestamp()
+        });
       });
     }
     qrUrl+=`&token=${encodeURIComponent(nonce)}`;
@@ -117,6 +171,7 @@ async function start() {
           const attendanceRef=doc(db,"attendance",`${sessionId}_${studentUid}`);
           const [sessionSnap,studentSnap,attendanceSnap]=await Promise.all([tx.get(sessionRef),tx.get(studentRef),tx.get(attendanceRef)]);
           if(!sessionSnap.exists()||sessionSnap.data().facultyUid!==auth.currentUser.uid)throw new Error("Session is not authorized.");
+          if(sessionSnap.data().status!=="active")throw new Error("Attendance can only be recorded during an active session.");
           if(!studentSnap.exists())throw new Error("Student not found.");
           if(studentSnap.data().batchId!==sessionSnap.data().batchId)throw new Error("Student is not in this batch.");
           if(attendanceSnap.exists())throw new Error("Attendance already exists. Use Override to correct it.");
@@ -164,6 +219,7 @@ async function start() {
           tx.get(pcRef),tx.get(sessionRef),tx.get(studentRef),tx.get(allocationRef),tx.get(studentPcRef)
         ]);
         if(!sessionSnap.exists()||sessionSnap.data().facultyUid!==auth.currentUser.uid)throw new Error("Session is not authorized.");
+        if(sessionSnap.data().status!=="active")throw new Error("PC allocation is only allowed during an active session.");
         if(!pcSnap.exists())throw new Error("PC not found.");
         if(!studentSnap.exists())throw new Error("Student not found.");
         if(studentSnap.data().batchId!==sessionSnap.data().batchId)throw new Error("Student is not in this session batch.");
@@ -201,6 +257,7 @@ async function start() {
         const marksRef=doc(db,"observation_marks",`${sessionId}_${studentUid}`);
         const [sessionSnap,studentSnap,marksSnap]=await Promise.all([tx.get(sessionRef),tx.get(studentRef),tx.get(marksRef)]);
         if(!sessionSnap.exists()||sessionSnap.data().facultyUid!==auth.currentUser.uid)throw new Error("Session is not authorized.");
+        if(sessionSnap.data().status!=="active")throw new Error("Observation marks can only be saved during an active session.");
         if(!studentSnap.exists())throw new Error("Student not found.");
         if(studentSnap.data().batchId!==sessionSnap.data().batchId)throw new Error("Student is not in this session batch.");
         const payload={...values,studentUid,sessionId,facultyUid:auth.currentUser.uid,total,maximum:20,updatedAt:serverTimestamp()};

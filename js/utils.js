@@ -31,7 +31,20 @@ export function toast(message, type = "success") {
 }
 
 export function confirmAction(message) {
-  return window.confirm(message);
+  return new Promise((resolve) => {
+    const backdrop = document.createElement("div");
+    backdrop.className = "modal-backdrop-custom";
+    backdrop.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirmTitle"><div class="d-flex align-items-center gap-3 mb-3"><span class="stat-icon" style="color:var(--danger)">${icon("triangle-alert")}</span><h2 id="confirmTitle" class="mb-0">Confirm action</h2></div><p>${escapeHtml(message)}</p><div class="modal-actions"><button class="secondary-action" id="confirmCancel">Cancel</button><button class="primary-action" id="confirmAccept" style="background:var(--danger);border-color:var(--danger)"><span>End Session</span></button></div></div>`;
+    document.body.appendChild(backdrop);
+    const close = (value) => {
+      backdrop.remove();
+      resolve(value);
+    };
+    backdrop.querySelector("#confirmCancel").addEventListener("click", () => close(false));
+    backdrop.querySelector("#confirmAccept").addEventListener("click", () => close(true));
+    backdrop.addEventListener("click", (event) => { if (event.target === backdrop) close(false); });
+    backdrop.querySelector("#confirmAccept").focus();
+  });
 }
 
 export function formatDate(value) {

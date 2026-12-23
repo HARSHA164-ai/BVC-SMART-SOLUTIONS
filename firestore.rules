@@ -67,8 +67,15 @@ service cloud.firestore {
         && request.resource.data.role in ['admin','faculty','student']
         || validStudentUserRegistration(uid);
       allow update: if isAdmin()
-        && request.resource.data.role == resource.data.role;
-      allow delete: if isAdmin();
+        && request.resource.data.role in ['admin','faculty','student']
+        && (
+          request.auth.uid != uid
+          || (
+            request.resource.data.role == resource.data.role
+            && request.resource.data.active == resource.data.active
+          )
+        );
+      allow delete: if isAdmin() && request.auth.uid != uid;
     }
 
     match /students/{uid} {
@@ -122,7 +129,9 @@ service cloud.firestore {
         && request.resource.data.qrNonce.size() >= 16;
       allow update: if isAdmin()
         || (isFaculty() && resource.data.facultyUid == request.auth.uid
-          && request.resource.data.facultyUid == request.auth.uid);
+          && request.resource.data.facultyUid == request.auth.uid
+          && resource.data.status == 'active'
+          && request.resource.data.status in ['active','completed','cancelled']);
       allow delete: if isAdmin()
         || (isFaculty() && resource.data.facultyUid == request.auth.uid);
     }
@@ -156,6 +165,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId))
         && exists(/databases/$(database)/documents/students/$(request.resource.data.studentUid))
         && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.facultyUid == request.auth.uid
+        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.status == 'active'
         && get(/databases/$(database)/documents/students/$(request.resource.data.studentUid)).data.batchId
            == get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.batchId;
 
@@ -189,6 +199,7 @@ service cloud.firestore {
         && request.resource.data.pcId is string
         && exists(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId))
         && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.facultyUid == request.auth.uid
+        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.status == 'active'
         && exists(/databases/$(database)/documents/students/$(request.resource.data.studentUid))
         && get(/databases/$(database)/documents/students/$(request.resource.data.studentUid)).data.batchId
            == get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.batchId;
@@ -205,6 +216,7 @@ service cloud.firestore {
         && request.resource.data.facultyUid == request.auth.uid
         && exists(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId))
         && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.facultyUid == request.auth.uid
+        && get(/databases/$(database)/documents/lab_sessions/$(request.resource.data.sessionId)).data.status == 'active'
         && request.resource.data.labPreparation is number
         && request.resource.data.labPreparation >= 0 && request.resource.data.labPreparation <= 4
         && request.resource.data.practicalExecution is number
